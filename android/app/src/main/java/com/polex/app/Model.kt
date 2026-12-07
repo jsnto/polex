@@ -173,3 +173,46 @@ fun relativeTime(epochMillis: Long): String {
         else -> "${secs / 86400}d ago"
     }
 }
+
+/**
+ * The backend's build stamp + API contract version, as reported by
+ * GET /api/version:
+ *
+ *     {"build": {"sha": "\u003cgit sha\u003e", "date": "\u003cUTC ISO-8601\u003e"}, "contract": 1}
+ *
+ * Every part is individually nullable in the parse: a backend that
+ * predates the stamp (the old `{"version": "\u003csemver\u003e"}` shape) answers
+ * 200 with a JSON object but none of these fields, so it parses to an
+ * all-null build — "reachable, but unknown build" (the settings footer
+ * renders that as "unknown", distinct from "unreachable" — a failed
+ * fetch). See `parseBackendBuild` and `backend/version.go` (the contract
+ * bump rule).
+ */
+data class BackendBuild(
+    val sha: String?,
+    val date: String?,
+    val contract: Int?,
+)
+
+/**
+ * Parses a GET /api/version body into a [BackendBuild]. Tolerant: missing
+ * `build`/`sha`/`date`/`contract` parts become null (a legacy backend that
+ * still answers the old `{"version": "\u003csemver\u003e"}` shape parses to an
+ * all-null build). A non-numeric `contract` counts as absent. Returns null
+ * when the body is not a JSON object at all (an unusable response — the
+ * caller treats that like "unknown").
+ */
+fun parseBackendBuild(body: String): BackendBuild? = runCatching {
+    val root = JSONObject(body)
+    val build = root.optJSONObject("build")
+    BackendBuild(
+        sha = build?.optString("sha")?.takeIf { it.isNotBlank() },
+        date = build?.optString("date")?.takeIf { it.isNotBlank() },
+        contract = when (val v = root.opt("contract")) {
+            null -> null
+            is Number -> v.toInt()
+            is String -> v.toIntOrNull()
+            else -> null
+        },
+    )
+}.getOrNull()

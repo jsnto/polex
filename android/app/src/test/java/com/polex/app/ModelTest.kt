@@ -3,6 +3,7 @@ package com.polex.app
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -165,5 +166,57 @@ class ModelTest {
         assertTrue(base.copy(sshUser = "root", sshKeyPath = "/keys/polex").sshConfigured())
         assertTrue(base.copy(sshUser = "root", sshPassword = "secret").sshConfigured())
         assertTrue(base.copy(sshUser = "root", sshKeyPath = "/keys/polex", sshPassword = "secret").sshConfigured())
+    }
+
+    // ---- parseBackendBuild (GET /api/version) --------------------------------
+
+    @Test
+    fun parseBackendBuildReadsTheStampAndContract() {
+        val body = """{"build":{"sha":"949685f0a1b2c3d4e5f6","date":"2026-01-15T12:34:56Z"},"contract":1}"""
+        val b = parseBackendBuild(body)
+        assertEquals("949685f0a1b2c3d4e5f6", b?.sha)
+        assertEquals("2026-01-15T12:34:56Z", b?.date)
+        assertEquals(1, b?.contract)
+    }
+
+    @Test
+    fun aLegacyResponseWithoutTheStampParsesAllNull() {
+        // The pre-stamp shape ({"version": "<semver>"}) still answers 200:
+        // reachable, but unknown build — NOT a fetch failure (null result).
+        val b = parseBackendBuild("""{"version":"1.2"}""")
+        assertEquals(BackendBuild(null, null, null), b)
+    }
+
+    @Test
+    fun missingPartsParseAsNull() {
+        val noContract = parseBackendBuild("""{"build":{"sha":"dev","date":"unspecified"}}""")
+        assertEquals("dev", noContract?.sha)
+        assertEquals("unspecified", noContract?.date)
+        assertNull(noContract?.contract)
+
+        val noBuild = parseBackendBuild("""{"contract":1}""")
+        assertNull(noBuild?.sha)
+        assertNull(noBuild?.date)
+        assertEquals(1, noBuild?.contract)
+    }
+
+    @Test
+    fun aNonNumericContractCountsAsAbsent() {
+        val b = parseBackendBuild("""{"contract":"soon"}""")
+        assertNull(b?.contract)
+    }
+
+    @Test
+    fun blankStampPartsParseAsNull() {
+        val b = parseBackendBuild("""{"build":{"sha":"","date":"  "},"contract":1}""")
+        assertEquals(BackendBuild(null, null, 1), b)
+    }
+
+    @Test
+    fun aNonObjectBodyIsUnusable() {
+        assertNull(parseBackendBuild("<html>not json</html>"))
+        assertNull(parseBackendBuild(""))
+        assertNull(parseBackendBuild("[]"))
+        assertNull(parseBackendBuild(""""just a string"""))
     }
 }

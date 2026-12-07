@@ -70,12 +70,22 @@ every in-app status poll, and on the widget's system update tick
   shows the full-screen disconnected/retry page only when every silent retry
   fails (`Disconnect.screenVisibleAfterCycle`, the sole show/hide decision,
   `android/.../Disconnect.kt`).
-- The backend version has one source of truth: `const Version` in
-  `backend/version.go`, served by `GET /api/version` (behind the token
-  middleware). The app shows it beside its own `BuildConfig.VERSION_NAME`
-  on the settings menu footer; the mismatch compare/highlight logic is
-  `android/.../Versions.kt` (tests: `VersionsTest.kt`). When bumping one
-  side's version, bump the other's constant/versionName to match.
+- The backend has no semver of its own: `GET /api/version` (behind the
+  token middleware; `backend/version.go`) reports a build stamp — commit
+  SHA + build date, injected at build time via `ldflags -X` (the Dockerfile
+  takes `GIT_SHA` from the `POLEX_BUILD_SHA` env var, the start-backend
+  scripts set it from the checkout; "dev"/"unspecified" fallbacks when
+  unset) — plus the API contract version (`Contract`, starts at 1). Bump
+  the contract only when a backend change affects the app (new/changed
+  endpoints, or response fields the app reads); internal changes never do.
+  The app keeps its own semver (`BuildConfig.VERSION_NAME`; release tags +
+  the Settings > Update flow are unchanged), and the settings menu footer
+  shows the backend build (sha + date) beside it, warning only when the
+  backend's contract is below the app's required minimum
+  (`REQUIRED_API_CONTRACT`, starts at 1) — display/warning helpers in
+  `android/.../Versions.kt` (tests: `VersionsTest.kt`). The app no longer
+  compares its semver to a backend version (the old keep-in-sync note is
+  retired).
 - Backend config is persisted in `backend/data.json` (plain run) or
   `backend/data/data.json` (Docker run). Both are gitignored. Do not commit.
   Login credentials come from `backend/.env` (gitignored; template in
@@ -132,7 +142,7 @@ the emulator's launcher).
 | Change health logic      | `backend/main.go: checkServer` (→ `checkHost` / `pingHost`) |
 | Change WOL behaviour     | `backend/wol.go`              |
 | Change API routes        | `backend/main.go: main()`     |
-| Change backend version   | `backend/version.go` (constant `Version`) |
+| Change backend version   | `backend/version.go` (build stamp vars + `Contract`) |
 | Change auth/login        | `backend/auth.go` + `env.go`  |
 | Change dashboard UI      | `android/.../MainScreen.kt`   |
 | Change server detail page| `android/.../ServerDetailScreen.kt` |

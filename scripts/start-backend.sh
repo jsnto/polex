@@ -39,12 +39,22 @@ if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
     # build); dropping it forces a fresh container from the rebuilt image.
     # (data/ is a bind mount, so config survives.)
     docker compose down >/dev/null 2>&1 || true
+    # Build stamp (backend/version.go): the image has no .git of its own, so
+    # the host says which commit this tree is — stamped into the binary via
+    # the GIT_SHA build arg (docker-compose.yml → main.buildSha) and
+    # reported by GET /api/version. "dev" = the readable not-a-real-build
+    # fallback when the tree isn't a git checkout.
+    export POLEX_BUILD_SHA="$(git -C "$ROOT" rev-parse HEAD 2>/dev/null || echo dev)"
     exec docker compose up --build
 else
     echo "==> docker unavailable, starting backend with local Go build"
     command -v go >/dev/null 2>&1 || { echo "ERROR: need docker or go" >&2; exit 1; }
     cd "$BACKEND_DIR"
-    go build -o polex-backend .
+    # Same build stamp as the docker path: commit SHA + build date (UTC)
+    # injected with ldflags (GET /api/version reports it; "dev" = the
+    # readable not-a-real-build fallback when the tree isn't a git checkout).
+    BUILD_SHA="$(git -C "$ROOT" rev-parse HEAD 2>/dev/null || echo dev)"
+    go build -ldflags "-X main.buildSha=$BUILD_SHA -X main.buildDate=$(date -u +%Y-%m-%dT%H:%M:%SZ)" -o polex-backend .
     echo "==> Running ./polex-backend (ADDR=$ADDR CHECK_INTERVAL=$CHECK_INTERVAL)"
     exec env ADDR="$ADDR" CHECK_INTERVAL="$CHECK_INTERVAL" ./polex-backend
 fi
