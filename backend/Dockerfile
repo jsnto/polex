@@ -4,7 +4,14 @@ WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
 COPY . .
-RUN CGO_ENABLED=0 go build -ldflags="-s -w" -o /polex-backend .
+# Build stamp (backend/version.go): the commit the source was built from +
+# the build date (UTC), injected via linker flags. GIT_SHA comes from the
+# host as a build arg (docker-compose.yml maps POLEX_BUILD_SHA; the
+# scripts/start-backend.sh mirror sets it from the checkout) — the build
+# context carries no .git, so the image cannot derive it on its own. Unset
+# → the "dev" fallback (a readable not-a-real-build marker).
+ARG GIT_SHA=dev
+RUN CGO_ENABLED=0 go build -ldflags="-s -w -X main.buildSha=${GIT_SHA} -X main.buildDate=$(date -u +%Y-%m-%dT%H:%M:%SZ)" -o /polex-backend .
 
 # Runtime stage
 FROM alpine:3.20

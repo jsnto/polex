@@ -94,6 +94,30 @@ broadcast, and any `WOL_BROADCAST` targets.
 Both `lastWolAt` and `lastShutdownAt` are recorded when the action is
 *attempted*, even if it fails, and persist until the backend restarts.
 
+`GET /api/version` returns the backend's build stamp and API contract
+version (behind the usual bearer token, like the rest of the `/api` routes
+except health/login):
+
+```json
+{"build": {"sha": "949685f0a1b2c3d4", "date": "2026-01-15T12:34:56Z"}, "contract": 1}
+```
+
+- **`build`** identifies the build, not a version number: the commit SHA
+  the source was built from and the build date (UTC), injected at build
+  time via linker flags (`-X main.buildSha=… -X main.buildDate=…`; see the
+  Dockerfile and `scripts/start-backend.sh`). When the flags are unset the
+  values read as *not a real build* (`"sha": "dev"`,
+  `"date": "unspecified"`), never as a version.
+- **`contract`** is the API contract version (currently `1`). **Bump rule:**
+  bump it by 1 ONLY when a backend change affects the app — a new or
+  changed endpoint, or a changed response field the app reads; internal-only
+  changes (health checks, WOL, config storage, logging) never bump it. The
+  app requires a minimum contract (its constant starts at 1) and warns only
+  when the backend's contract is BELOW that minimum. This replaces the old
+  parallel backend semver and its "keep in sync with the app's versionName"
+  rule — the app keeps its own release versions separately (its release
+  tags + the in-app Update flow).
+
 ## Health checks
 
 Each server is checked every `CHECK_INTERVAL`. The method is per-server:

@@ -142,13 +142,19 @@ private fun MenuPane(
     onBack: () -> Unit,
 ) {
     val context = LocalContext.current
-    // Version check: show app + backend versions; highlight the LOWER one
-    // when they disagree. A backend that can't be reached is a neutral
-    // state, not a mismatch (outdatedSide returns null when unknown).
+    // Backend build display: the footer shows the app's own semver (the app
+    // keeps its release versions; its release tags + the Update flow are the
+    // self-update mechanism) beside the backend's BUILD STAMP — commit sha +
+    // build date, from GET /api/version. The two are no longer compared
+    // against each other (the backend has no semver of its own); the footer
+    // warns only on a CONTRACT gap — the backend's API contract version
+    // below the app's required minimum (REQUIRED_API_CONTRACT). An
+    // unreachable backend is "unreachable" (a neutral state, not a gap),
+    // and a reachable backend that predates the stamp renders as "unknown".
     val appVersion = BuildConfig.VERSION_NAME
-    var backendVersion by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(Unit) { backendVersion = Api.getBackendVersion(context) }
-    val outdated = outdatedSide(appVersion, backendVersion)
+    var backendBuild by remember { mutableStateOf<BackendBuild?>(null) }
+    LaunchedEffect(Unit) { backendBuild = Api.getBackendBuild(context) }
+    val contractWarning = contractGapWarning(backendBuild?.contract)
     // The "Update" area's live state (its menu-row subtitle tracks it).
     val updateState by Updates.manager(context).state.collectAsState(UpdateState.Idle)
     Scaffold(
@@ -180,13 +186,14 @@ private fun MenuPane(
             MenuRow(icon = Icons.Filled.SystemUpdate, title = "Update", subtitle = updateState.subtitle(), onClick = onUpdate)
             Card(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    VersionRow("App version", appVersion, outdated = (outdated == "app"))
+                    VersionRow("App version", appVersion, highlighted = false)
                     VersionRow(
-                        "Backend version",
-                        backendVersion ?: "unreachable",
-                        outdated = (outdated == "backend"),
+                        "Backend build",
+                        backendBuild?.let { backendBuildLabel(it.sha, it.date) }
+                            ?: if (backendBuild == null) "unreachable" else "unknown",
+                        highlighted = contractWarning != null,
                     )
-                    mismatchExplanation(outdated)?.let {
+                    contractWarning?.let {
                         Text(it, color = WarnAmber, style = MaterialTheme.typography.bodySmall)
                     }
                 }
@@ -233,7 +240,7 @@ private fun MenuRow(
 private fun VersionRow(
     label: String,
     value: String,
-    outdated: Boolean,
+    highlighted: Boolean,
 ) {
     Row(
         Modifier.fillMaxWidth(),
@@ -243,12 +250,12 @@ private fun VersionRow(
             label,
             modifier = Modifier.weight(1f),
             style = MaterialTheme.typography.bodyMedium,
-            color = if (outdated) WarnAmber else MaterialTheme.colorScheme.onSurface,
+            color = if (highlighted) WarnAmber else MaterialTheme.colorScheme.onSurface,
         )
         Text(
             value,
             style = MaterialTheme.typography.bodyMedium,
-            color = if (outdated) WarnAmber else MaterialTheme.colorScheme.onSurfaceVariant,
+            color = if (highlighted) WarnAmber else MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
 }

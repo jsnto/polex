@@ -8,7 +8,6 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
-import org.json.JSONObject
 
 /** Tiny OkHttp-based REST client. All calls are blocking; run on Dispatchers.IO. */
 object Api {
@@ -60,17 +59,18 @@ object Api {
         }
 
     /**
-     * GET /api/version → the backend's version string, or null when the
-     * backend is unreachable or the response is unusable. Null means
-     * "unknown", NOT a version mismatch (a connection failure is not a
-     * mismatch — see `outdatedSide` in Versions.kt).
+     * GET /api/version → the backend's build stamp + API contract version
+     * (see [parseBackendBuild]), or null when the backend is unreachable
+     * or the response is unusable (non-200, non-JSON object). A reachable
+     * backend that predates the stamp (the old `{"version": "…"}` shape)
+     * parses to an all-null [BackendBuild] — "known reachable, unknown
+     * build", which the settings footer renders as "unknown" instead of
+     * "unreachable". Null (fetch failure) is NOT a contract gap.
      */
-    suspend fun getBackendVersion(context: Context): String? {
+    suspend fun getBackendBuild(context: Context): BackendBuild? {
         val r = safe { request("GET", "${base(context)}/api/version") }
         if (r.code != 200) return null
-        return runCatching { JSONObject(r.body).optString("version") }
-            .getOrNull()
-            .takeIf { !it.isNullOrBlank() }
+        return parseBackendBuild(r.body)
     }
 
     /** POSTs a WOL magic packet for a server; callers check [Result.code] + [parseOk]. */

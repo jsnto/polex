@@ -4,6 +4,19 @@ The public GitHub release for a tag is published from its entry below (the
 entry is the release body). The app's **Settings → Update** pane installs
 the newest release's `polex-release.apk` asset.
 
+## v1.6
+
+The settings screen now shows the backend's **build** instead of a parallel
+backend version number. The backend no longer carries a manually synced
+version constant: `GET /api/version` reports a build stamp (commit SHA +
+build date, injected at build time — `"dev"` / `"unspecified"` when unset)
+plus an **API contract version** (started at 1; the backend bumps it only
+when a change affects the app — new/changed endpoints or response fields the
+app reads). The app keeps its own semver (release tags + the Update flow are
+unchanged): the settings footer shows the backend build (short sha + build
+date) beside the app version and warns only when the backend's contract is
+below the app's required minimum. Version bump 1.5 → 1.6 (versionCode 5).
+
 ## v1.5
 
 **Stable release signing — one-time device cutover required.**

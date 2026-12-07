@@ -1,13 +1,16 @@
 package com.polex.app
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * JVM unit tests for the app/backend version comparison helpers (Versions.kt).
- * Covers: equal, app-lower, backend-lower, multi-part versions, and the
- * unreachable-backend case (null → no mismatch).
+ * JVM unit tests for the version helpers (Versions.kt): the app-only
+ * dotted-version compare (the self-update check), the API contract-gap
+ * warning (the settings footer's only warning), and the backend build-stamp
+ * label.
  */
 class VersionsTest {
 
@@ -42,37 +45,81 @@ class VersionsTest {
         assertEquals(1, compareVersions("1.0.1", "1.0"))
     }
 
-    // ---- outdatedSide ---------------------------------------------------------
+    // ---- contractBelowMinimum / contractGapWarning -----------------------
 
     @Test
-    fun equalVersionsNoMismatch() {
-        assertNull(outdatedSide("1.0", "1.0"))
+    fun contractAtOrAboveTheMinimumIsNoGap() {
+        assertFalse(contractBelowMinimum(1))   // the current contract = the minimum
+        assertFalse(contractBelowMinimum(2))
+        assertFalse(contractBelowMinimum(10))
     }
 
     @Test
-    fun appLowerHighlightsApp() {
-        assertEquals("app", outdatedSide("1.0", "1.1"))
-        assertEquals("app", outdatedSide("1.9", "2.0"))
+    fun aContractBelowTheMinimumIsAGap() {
+        assertTrue(contractBelowMinimum(0))
+        assertTrue(contractBelowMinimum(-1))
     }
 
     @Test
-    fun backendLowerHighlightsBackend() {
-        assertEquals("backend", outdatedSide("1.1", "1.0"))
-        assertEquals("backend", outdatedSide("2.0", "1.9.9"))
+    fun anUnknownContractIsNotAGap() {
+        // Unreachable backend, legacy response without the field, or a
+        // non-numeric value: null is "unknown", not a gap.
+        assertFalse(contractBelowMinimum(null))
     }
 
     @Test
-    fun unreachableBackendIsNotAMismatch() {
-        assertNull(outdatedSide("1.0", null))
-        assertNull(outdatedSide("9.9", null))
+    fun theWarningNamesTheGapAndOnlyForAGap() {
+        assertEquals(
+            "Backend is on API contract v0, but this app needs v1 or newer. Update the backend.",
+            contractGapWarning(0),
+        )
+        assertNull(contractGapWarning(1))
+        assertNull(contractGapWarning(2))
+        assertNull(contractGapWarning(null))
     }
 
-    // ---- mismatchExplanation ----------------------------------------------------
+    @Test
+    fun aHigherMinimumRaisesTheFloor() {
+        // The floor is a parameter so a future app release can require a
+        // newer contract without renaming the helper.
+        assertFalse(contractBelowMinimum(1, minimum = 1))
+        assertTrue(contractBelowMinimum(1, minimum = 2))
+        assertEquals(
+            "Backend is on API contract v1, but this app needs v2 or newer. Update the backend.",
+            contractGapWarning(1, minimum = 2),
+        )
+    }
+
+    // ---- backendBuildLabel ------------------------------------------------
 
     @Test
-    fun explanationsMatchSides() {
-        assertEquals("App is older than the backend — update the app.", mismatchExplanation("app"))
-        assertEquals("Backend is older than the app — update the backend.", mismatchExplanation("backend"))
-        assertNull(mismatchExplanation(null))
+    fun aFullStampRendersShortShaAndDate() {
+        assertEquals(
+            "949685f · 2026-01-15T12:34:56Z",
+            backendBuildLabel("949685f0a1b2c3d4e5f6", "2026-01-15T12:34:56Z"),
+        )
+    }
+
+    @Test
+    fun aLongShaIsShortenedToSevenChars() {
+        assertEquals("949685f", backendBuildLabel("949685f0a1b2c3d4e5f6", null))
+    }
+
+    @Test
+    fun aShortShaRendersVerbatim() {
+        // The "dev" fallback (an unset build stamp) is shorter than 7 chars.
+        assertEquals("dev · 2026-01-15T12:34:56Z", backendBuildLabel("dev", "2026-01-15T12:34:56Z"))
+    }
+
+    @Test
+    fun aPartialStampRendersWhatIsThere() {
+        assertEquals("2026-01-15T12:34:56Z", backendBuildLabel(null, "2026-01-15T12:34:56Z"))
+        assertEquals("949685f", backendBuildLabel("949685f0a1b2c3d4e5f6", ""))
+    }
+
+    @Test
+    fun aMissingStampRendersNothing() {
+        assertNull(backendBuildLabel(null, null))
+        assertNull(backendBuildLabel("", "  "))
     }
 }

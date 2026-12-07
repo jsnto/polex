@@ -51,8 +51,15 @@ the backend runs with `admin`/`polex` and logs a loud `WARN` — never ship that
   `sudo systemctl poweroff`, `poweroffCommandFor`), `sshConfigured` (user + at
   least one credential), `expandHome`, `shutdownTarget`, the `sshPort` var
   (tests point it at an in-process SSH server).
-- `version.go` — backend version constant (`Version`, keep in sync with the
-  app's `versionName`) and the `GET /api/version` handler.
+- `version.go` — the `GET /api/version` handler: the build stamp (commit
+  SHA + build date, injected at build time via `ldflags -X` — the Dockerfile
+  takes `GIT_SHA` from the `POLEX_BUILD_SHA` env var, and the
+  start-backend scripts pass it from the checkout; "dev"/"unspecified"
+  fallbacks when unset) and the API contract version (`Contract`, starts at
+  1; bump only when a backend change affects the app — new/changed
+  endpoints or response fields the app reads; the bump rule is in the
+  source comment). The backend has no semver of its own; the app keeps its
+  own.
 - `data.json` — runtime config (gitignored), used by a plain `./polex-backend`
   run. Format: `{"servers": [...], "nextId": N}`.
 - `data/` — runtime config dir for the Docker run (`data/data.json`,

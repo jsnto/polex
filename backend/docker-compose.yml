@@ -1,6 +1,13 @@
 services:
   backend:
-    build: .
+    build:
+      context: .
+      args:
+        # Commit SHA stamped into the binary (GET /api/version reports it;
+        # backend/version.go). scripts/start-backend.sh sets POLEX_BUILD_SHA
+        # from the checkout; a plain `docker compose up --build` without it
+        # stamps the "dev" fallback (a readable not-a-real-build marker).
+        GIT_SHA: ${POLEX_BUILD_SHA:-dev}
     container_name: polex-backend
     # IMPORTANT: host networking is required for Wake-on-LAN.
     # With the default bridge network, UDP broadcasts to 255.255.255.255:9

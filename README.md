@@ -44,11 +44,15 @@ Home-lab server status + Wake-on-LAN, from your phone.
     servers the widget shows; defaults: 2 columns, all servers). The server
     list supports **drag-and-drop reordering**; all changes are
     POSTed to the backend. The menu footer shows the **app version**
-    (`BuildConfig.VERSION_NAME`) and the **backend version** (`GET
-    /api/version`); when they differ, the lower (outdated) side is
-    highlighted in amber with a one-line note — an unreachable backend shows
-    "unreachable" and is **not** treated as a mismatch (comparison helpers:
-    `android/.../Versions.kt`, tests in `VersionsTest.kt`);
+    (`BuildConfig.VERSION_NAME` — the app keeps its own semver; its release
+    tags + the Update flow are the self-update mechanism) and the backend's
+    **build stamp** — commit SHA + build date (`GET /api/version`, injected
+    at build time); the two are no longer compared against each other, and
+    the footer warns only when the backend's **API contract version**
+    (started at 1; the backend bumps it only when a change affects the app)
+    is below the app's required minimum (helpers: `android/.../Versions.kt`,
+    tests in `VersionsTest.kt`) — an unreachable backend shows "unreachable"
+    and a pre-stamp backend shows "unknown", neither a gap;
   - a **home screen widget** (Glance) — a compact 1×1 or 2×1 (2 wide,
     1 tall) tile: a colored
     `N/M UP` + `updated HH:mm` hero over a dot + name server grid — two
@@ -162,7 +166,7 @@ list; `backend/README.md` points here instead of repeating it.
 | GET    | `/api/status`       | live status: `{id,name,ip,mac,port,check,sshUser,sshKeyPath,sshPassword,poweroffCommand,online,latencyMs,lastChecked,lastWolAt,lastShutdownAt}` |
 | POST   | `/api/servers/:id/wol` | send Wake-on-LAN packet to the server's MAC (the power button's **offline** direction) |
 | POST   | `/api/servers/:id/shutdown` | clean SSH shutdown (sends the server's poweroff command, default `sudo systemctl poweroff`; key then password auth) (the power button's **online** direction) |
-| GET    | `/api/version`        | backend version `{"version":"…"}` (constant `Version` in `backend/version.go`) |
+| GET    | `/api/version`        | build stamp + API contract `{"build":{"sha":"…","date":"…"},"contract":1}` (injected at build time; `backend/version.go`) |
 
 WOL packets are sent via UDP to `255.255.255.255:9` **and** to the /24 subnet
 broadcast of the server's IP (e.g. `192.168.1.255:9`), plus any addresses in

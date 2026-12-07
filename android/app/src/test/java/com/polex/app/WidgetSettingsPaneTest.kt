@@ -124,7 +124,7 @@ class WidgetSettingsPaneTest {
             val (code, body) = when {
                 method == "GET" && path == "/api/servers" -> serverListResponse ?: (200 to serversJson)
                 method == "GET" && path == "/api/status" -> 200 to statusJson
-                method == "GET" && path == "/api/version" -> 200 to """{"version":"1.2"}"""
+                method == "GET" && path == "/api/version" -> 200 to """{"build":{"sha":"949685f0a1b2c3d4e5f6a7b8c9d0","date":"2026-01-15T12:34:56Z"},"contract":1}"""
                 else -> 404 to """{"error":"unexpected: $method $path"}"""
             }
             val b = body.toByteArray()
