@@ -62,8 +62,14 @@ screen widget.
   - **Update** — the app's self-update (there is no store — the app is
     sideloaded): check the app's own public GitHub releases for a newer
     version, download the newest release's APK, and install it through the
-    phone's own installer (one-time "install unknown apps" permission). A
-    successful install settles the pane to "Installed vX — close the app
+    phone's own installer (one-time "install unknown apps" permission). Before
+    launching the installer the pane reads the downloaded APK's v2-signing
+    key and compares it to the installed app's key; on a mismatch it says
+    so up front — the release is signed with a different key, so uninstall
+    PoleX and install the new APK from the release page — instead of the
+    platform's unhelpful "package conflicts with existing package"
+    rejection (the one-time cutover for the pre-v1.5 debug-signed builds).
+    A successful install settles the pane to "Installed vX — close the app
     and reopen it to run the new version"; a platform rejection surfaces
     the concrete failure and a remedy (a signature mismatch — an APK signed
     with a different key — says to uninstall PoleX and install the new APK

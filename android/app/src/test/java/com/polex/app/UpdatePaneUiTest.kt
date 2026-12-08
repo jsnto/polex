@@ -533,6 +533,89 @@ class UpdatePaneUiTest {
     }
 
     // ------------------------------------------------------------------
+    // The signing pre-check (the captain's v1.4-debug-key -> v1.6 report):
+    // the downloaded release APK's v2 signer key differs from the running
+    // app's key when the install action refuses to launch the platform
+    // installer (which would reject the APK with the unhelpful "package
+    // conflicts with existing package" screen) and settles the honest
+    // uninstall + re-download remedy up front; a MATCHING key proceeds
+    // through the normal install flow untouched.
+    // ------------------------------------------------------------------
+
+    @Test
+    fun aSignatureConflictRefusesTheInstallWithTheUninstallRemedy() {
+        val api = FakeReleasesApi().also { it.start() }
+        try {
+            // The release APK carries a v2 signature with the fixture key;
+            // the running app claims a DIFFERENT key (the seam pins both
+            // identities, since the pane test cannot pin the package's
+            // own signature).
+            api.downloads[APK_ASSET_NAME] = SyntheticV2Apk.apk(SyntheticV2Apk.FIXTURE_SIGNER_CERT)
+            api.latestBody = releaseJson(
+                tag = "v1.8",
+                assets = listOf(asset(APK_ASSET_NAME, "http://127.0.0.1:${api.port}/download/$APK_ASSET_NAME")),
+            )
+            val activity = openUpdatePane(routingClient(api.port))
+            manager.installedFingerprintProvider = { SyntheticV2Apk.FAKE_INSTALLED_SHA256 }
+            driveToReadyToInstall()
+            // The permission IS granted: the refusal below must come from
+            // the signing pre-check, not from the permission gate.
+            shadowOf(activity.packageManager).setCanRequestPackageInstalls(true)
+
+            compose.onNodeWithText("Install now").performClick()
+            waitFor("the conflict to settle the pane at its honest error") {
+                compose.onNodeWithText("signed with a different key", substring = true).assertIsDisplayed()
+            }
+            compose.onNodeWithText("Uninstall PoleX", substring = true).assertIsDisplayed()
+            compose.onNodeWithText("https://github.com/jsnto/polex/releases", substring = true).assertIsDisplayed()
+            // The ready-to-install state is gone (the staged APK dies with
+            // the uninstall the remedy asks for) and no installer launch
+            // was even attempted.
+            compose.onNodeWithText("Downloaded v1.8. Install it to update.").assertDoesNotExist()
+            compose.onNodeWithText("Install now").assertIsNotEnabled()
+            check(shadowOf(activity).peekNextStartedActivity() == null) {
+                "no intent may launch when the signing keys conflict"
+            }
+        } finally {
+            api.stop()
+        }
+    }
+
+    @Test
+    fun aMatchingSignerKeyProceedsToTheNormalInstallFlow() {
+        val api = FakeReleasesApi().also { it.start() }
+        try {
+            // The running app's key MATCHES the fixture APK's v2 signer:
+            // the pre-check must let the normal install flow run (the
+            // permission is granted, so the installer launches directly -
+            // no ActivityResult route registered, so fire-and-forget).
+            api.downloads[APK_ASSET_NAME] = SyntheticV2Apk.apk(SyntheticV2Apk.FIXTURE_SIGNER_CERT)
+            api.latestBody = releaseJson(
+                tag = "v1.8",
+                assets = listOf(asset(APK_ASSET_NAME, "http://127.0.0.1:${api.port}/download/$APK_ASSET_NAME")),
+            )
+            val activity = openUpdatePane(routingClient(api.port))
+            manager.installedFingerprintProvider = { SyntheticV2Apk.FIXTURE_SIGNER_SHA256 }
+            driveToReadyToInstall()
+            shadowOf(activity.packageManager).setCanRequestPackageInstalls(true)
+
+            compose.onNodeWithText("Install now").performClick()
+            waitFor("the installer intent to launch") {
+                checkNotNull(shadowOf(activity).peekNextStartedActivity())
+            }
+            val installerIntent = shadowOf(activity).getNextStartedActivity()
+            check(installerIntent.action == Intent.ACTION_VIEW) {
+                "the installer must be the platform VIEW intent over the FileProvider uri, got ${installerIntent.action}"
+            }
+            checkNotNull(installerIntent.dataString) {
+                "the installer intent must carry the APK's FileProvider uri"
+            }
+        } finally {
+            api.stop()
+        }
+    }
+
+    // ------------------------------------------------------------------
     // Fixtures + helpers
     // ------------------------------------------------------------------
 

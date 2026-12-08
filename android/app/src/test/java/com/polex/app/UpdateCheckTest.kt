@@ -333,4 +333,90 @@ class UpdateCheckTest {
             }
         """.trimIndent()
     }
+
+    // ----------------------------------------------------------------
+    // The release APK's signing identity (the install pre-check's pure
+    // domain): the v2-signature signer certificate's SHA-256 from the
+    // APK's bytes, the conflict decision, and the conflict copy.
+    // ----------------------------------------------------------------
+
+    @Test
+    fun theV2SignerFingerprintIsTheSignerCertificateSha256() {
+        val apk = SyntheticV2Apk.apk(SyntheticV2Apk.FIXTURE_SIGNER_CERT)
+        assertEquals(SyntheticV2Apk.FIXTURE_SIGNER_SHA256, apkSignerFingerprint(apk))
+    }
+
+    @Test
+    fun aNonV2PairYieldsNoFingerprint() {
+        // A signing block whose only pair is not v2 (no v2 signature).
+        val apk = SyntheticV2Apk.apk(
+            SyntheticV2Apk.FIXTURE_SIGNER_CERT,
+            pairId = 0x42726577,
+        )
+        assertNull(apkSignerFingerprint(apk))
+    }
+
+    @Test
+    fun aMissingFooterMagicIsALegacyApk() {
+        // No "APK Sig Block 42" magic: the legacy (v1-only) layout - the
+        // parser must not mistake the entry-area bytes for a block.
+        val apk = SyntheticV2Apk.apk(SyntheticV2Apk.FIXTURE_SIGNER_CERT, withFooterMagic = false)
+        assertNull(apkSignerFingerprint(apk))
+    }
+
+    @Test
+    fun anInconsistentCertificatesFieldYieldsNoFingerprint() {
+        // The certificates field's size does not match the cert length:
+        // the offset assumptions do not hold (a different builder layout).
+        val apk = SyntheticV2Apk.apk(
+            SyntheticV2Apk.FIXTURE_SIGNER_CERT,
+            certFieldSizeOverride = SyntheticV2Apk.FIXTURE_SIGNER_CERT.size + 4 + 1,
+        )
+        assertNull(apkSignerFingerprint(apk))
+    }
+
+    @Test
+    fun nonDerCertificateBytesYieldNoFingerprint() {
+        // The geometry parses, but the "certificate" does not parse as
+        // X.509: unknown, not a wrong fingerprint.
+        val junk = ByteArray(895) { 0x30 } // 0x30 is a DER sequence tag, but not a cert
+        val apk = SyntheticV2Apk.apk(junk)
+        assertNull(apkSignerFingerprint(apk))
+    }
+
+    @Test
+    fun aGarbageByteArrayYieldsNoFingerprint() {
+        val rng = java.security.SecureRandom()
+        val junk = ByteArray(2048).also { rng.nextBytes(it) }
+        assertNull(apkSignerFingerprint(junk))
+    }
+
+    @Test
+    fun theConflictDecisionRequiresBothKeysKnownAndDifferent() {
+        val a = "a".repeat(64)
+        val b = "b".repeat(64)
+        assertFalse(signaturesConflict(a, a))
+        assertTrue(signaturesConflict(a, b))
+        // Either side unknown: defer to the platform (never a false conflict).
+        assertFalse(signaturesConflict(null, a))
+        assertFalse(signaturesConflict(a, null))
+        assertFalse(signaturesConflict(null, null))
+    }
+
+    @Test
+    fun theConflictMessageNamesTheKeyMismatchTheUninstallAndTheReleasePage() {
+        val message = signerConflictMessage()
+        assertTrue(
+            "the conflict message must name the key mismatch",
+            message.contains("signed with a different key"),
+        )
+        assertTrue(
+            "the conflict message must give the uninstall remedy",
+            message.contains("Uninstall PoleX"),
+        )
+        assertTrue(
+            "the conflict message must point at the release page",
+            message.contains("https://github.com/jsnto/polex/releases"),
+        )
+    }
 }

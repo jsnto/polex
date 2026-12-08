@@ -60,7 +60,13 @@ object Updates {
  * of the app's own repository for a newer build, downloads the newest
  * release's APK asset to the app's storage with progress, and hands it to
  * the platform's installer (gated on the phone's "install unknown apps"
- * permission).
+ * permission). Before the hand-off it reads BOTH signing keys - the
+ * downloaded APK's v2 signer and the running app's own (read from the
+ * app's own on-disk APK with the same v2 reader) - and on a conflict
+ * settles the honest "different key - uninstall and install fresh"
+ * error (the platform would otherwise reject the APK with the
+ * unhelpful "package conflicts with existing package" screen) instead of
+ * launching a guaranteed failure.
  *
  * The app is sideloaded as an APK (there is no store), so this is the only
  * update path. The check calls `GET /releases/latest` with NO embedded
@@ -181,7 +187,23 @@ class UpdateManager(
         scope.launch {
             try {
                 val file = downloadTo(asset.downloadUrl, apkFile()) { p -> _progress.value = p }
-                _state.value = UpdateState.ReadyToInstall(available.latestVersion, file.absolutePath)
+                // Best-effort: read BOTH signing identities now (on the IO
+                // dispatcher - downloadTo has returned to main - the files
+                // in memory) so the install action can catch a signing-key
+                // conflict before the platform installer does (with the
+                // unhelpful "package conflicts with existing package"
+                // screen). `null` (unreadable) defers the decision to the
+                // platform.
+                val (apkSignerSha256, installedSignerSha256) =
+                    withContext(Dispatchers.IO) {
+                        apkSignerFingerprint(file.readBytes()) to runningSignerSha256()
+                    }
+                _state.value = UpdateState.ReadyToInstall(
+                    available.latestVersion,
+                    file.absolutePath,
+                    apkSignerSha256,
+                    installedSignerSha256,
+                )
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -203,6 +225,17 @@ class UpdateManager(
      */
     fun requestInstall(activity: Activity) {
         val ready = _state.value as? UpdateState.ReadyToInstall ?: return
+        // The signing pre-check, BEFORE any platform hand-off (both keys
+        // were read at download time, on the IO dispatcher): the running
+        // app's key and the downloaded APK's key are both known and differ
+        // (e.g. the running app is a pre-v1.5 debug-signed build) when the
+        // platform installer is guaranteed to refuse the in-place update
+        // with its unhelpful conflict screen - settle the honest message
+        // (the uninstall + re-download remedy) without launching it.
+        if (signaturesConflict(ready.installedSignerSha256, ready.apkSignerSha256)) {
+            _state.value = UpdateState.Error(signerConflictMessage())
+            return
+        }
         val uri = installUri(ready.apkPath)
         if (uri == null) {
             toast("The downloaded file is missing. Download it again to install.")
@@ -253,6 +286,35 @@ class UpdateManager(
             )
         }
     }
+
+    /**
+     * Test seam: overrides the "running app's own signing key" lookup at
+     * download time (the Robolectric pane test cannot pin the app's own
+     * on-disk APK, so it supplies the installed identity through this
+     * provider, alongside the release APK's). `null` (the default) uses
+     * the real lookup ([defaultRunningSignerSha256]).
+     */
+    var installedFingerprintProvider: (() -> String?)? = null
+
+    /** The SHA-256 (hex) of the running app's own v2-signature key. */
+    private fun runningSignerSha256(): String? =
+        installedFingerprintProvider?.invoke() ?: defaultRunningSignerSha256()
+
+    /**
+     * The real lookup: the running app's own APK on disk (the package
+     * manager's `sourceDir` for this app's package - the app always has
+     * read access to its own APK) parsed by the SAME v2-signature reader
+     * as the downloaded release APK ([apkSignerFingerprint]), so both
+     * sides of the comparison are read one way. `null` on any failure -
+     * the pre-check then defers to the platform.
+     */
+    private fun defaultRunningSignerSha256(): String? =
+        runCatching {
+            val sourceDir = context.packageManager
+                .getPackageInfo(context.packageName, 0)
+                .applicationInfo.sourceDir
+            apkSignerFingerprint(File(sourceDir).readBytes())
+        }.getOrNull()
 
     /**
      * The platform installer's RESULT (delivered by the ActivityResult
