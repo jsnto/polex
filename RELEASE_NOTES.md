@@ -22,8 +22,10 @@ platform failure remains as the backstop.
 **If your installed PoleX predates v1.5** (the debug-signed v1.3/v1.4
 builds), in-place updates to any newer release are impossible — those
 builds' keys were per-build and are gone. **Uninstall PoleX and install
-this APK fresh** (clean install): nothing is lost, the server list and
-settings live on the backend. From v1.5 on every release is signed by the
+this APK fresh** (clean install): the server list and its settings live
+on the backend, so nothing there is lost — the fresh install only needs
+the backend URL re-entered (and the widget display options re-set, if
+you had changed them). From v1.5 on every release is signed by the
 one permanent key and updates in place.
 
 Version 1.7 (versionCode 6) — the first release carrying the version bump
