@@ -427,6 +427,89 @@ func TestUpdateServerHandler(t *testing.T) {
 	}
 }
 
+// TestUpdateServerKeepsStoredPasswordOnEmptyRoundTrip: the app's edit flow
+// round-trips the server record it was shown — and since the contract-2
+// status shape carries no sshPassword value, every already-shipped app
+// version sends an empty one on every save. The update must therefore
+// treat an empty or absent incoming sshPassword as "keep the stored one"
+// (restored before validation, so a password-only server's edit is not
+// rejected as a user without credential), while a new non-empty value
+// still replaces it. The whole-record replace must never destroy the
+// stored credential.
+func TestUpdateServerKeepsStoredPasswordOnEmptyRoundTrip(t *testing.T) {
+	r, _ := crudRouter(t, []Server{
+		{ID: 1, Name: "NAS", IP: "127.0.0.1", MAC: "AA:BB:CC:DD:EE:01", Port: 22, Check: "tcp",
+			SshUser: "root", SshKeyPath: "/app/keys/polex", SshPassword: "keep-me-secret"},
+		{ID: 2, Name: "PS", IP: "127.0.0.1", Port: 22, Check: "tcp",
+			SshUser: "polex", SshPassword: "pw-only-secret"}, // password-only credential
+	}...)
+
+	// (a) The shipped-app round-trip: every field as the status shows it,
+	// password empty. The other fields update; the password survives.
+	code, body := apiRequest(r, http.MethodPut, "/api/servers/1",
+		`{"name":"nas-renamed","ip":"127.0.0.1","mac":"aa:bb:cc:dd:ee:01","port":22,"check":"tcp","sshUser":"root","sshKeyPath":"/app/keys/polex","sshPassword":"","poweroffCommand":"echo bye"}`)
+	if code != http.StatusOK {
+		t.Fatalf("status = %d (body %s)", code, body)
+	}
+	if strings.Contains(body, "keep-me-secret") || strings.Contains(body, `"sshPassword"`) {
+		t.Errorf("update response carries a secret: %s", body)
+	}
+	if !strings.Contains(body, `"hasPassword":true`) {
+		t.Errorf("update response = %s, want hasPassword:true (the password was kept)", body)
+	}
+
+	// (b) A password-only server: the same empty round-trip must not be
+	// rejected by the user/credential cross-check and must keep the
+	// password — otherwise every save of such a server 400s.
+	code, body = apiRequest(r, http.MethodPut, "/api/servers/2",
+		`{"name":"ps-renamed","ip":"127.0.0.1","mac":"","port":22,"check":"tcp","sshUser":"polex","sshKeyPath":"","sshPassword":"","poweroffCommand":""}`)
+	if code != http.StatusOK {
+		t.Fatalf("status = %d (body %s), want 200 (empty password restored before validation)", code, body)
+	}
+
+	// (c) An absent sshPassword key altogether: the same keep semantics.
+	code, body = apiRequest(r, http.MethodPut, "/api/servers/1",
+		`{"name":"nas-renamed","ip":"127.0.0.1","mac":"AA:BB:CC:DD:EE:01","port":22,"check":"tcp","sshUser":"root","sshKeyPath":"/app/keys/polex","poweroffCommand":"echo bye"}`)
+	if code != http.StatusOK {
+		t.Fatalf("status = %d (body %s)", code, body)
+	}
+
+	// (d) Both passwords survive on disk and the edits landed.
+	d := configFileContents(t)
+	if d.Servers[0].SshPassword != "keep-me-secret" || d.Servers[0].Name != "nas-renamed" || d.Servers[0].PoweroffCommand != "echo bye" {
+		t.Fatalf("data.json server 1 = %+v, want the kept password with the other fields updated", d.Servers[0])
+	}
+	if d.Servers[1].SshPassword != "pw-only-secret" || d.Servers[1].Name != "ps-renamed" {
+		t.Fatalf("data.json server 2 = %+v, want the kept password-only credential", d.Servers[1])
+	}
+
+	// (e) The masked indicator still reports the credential on the status
+	// shape, so the app's sshConfigured keeps the power-off enabled.
+	code, body = apiRequest(r, http.MethodGet, "/api/status", "")
+	if code != http.StatusOK {
+		t.Fatalf("status code = %d (body %s)", code, body)
+	}
+	var views []StatusView
+	if err := json.Unmarshal([]byte(body), &views); err != nil {
+		t.Fatalf("body: %v (%s)", err, body)
+	}
+	if !views[0].HasPassword || !views[1].HasPassword {
+		t.Errorf("hasPassword = [%v %v], want [true true] after the empty round-trips",
+			views[0].HasPassword, views[1].HasPassword)
+	}
+
+	// (f) A new non-empty value still replaces the stored one.
+	code, body = apiRequest(r, http.MethodPut, "/api/servers/1",
+		`{"name":"nas-renamed","ip":"127.0.0.1","mac":"AA:BB:CC:DD:EE:01","port":22,"check":"tcp","sshUser":"root","sshKeyPath":"/app/keys/polex","sshPassword":"replaced-secret"}`)
+	if code != http.StatusOK {
+		t.Fatalf("status = %d (body %s)", code, body)
+	}
+	d = configFileContents(t)
+	if d.Servers[0].SshPassword != "replaced-secret" {
+		t.Fatalf("data.json = %+v, want the replaced password", d.Servers[0])
+	}
+}
+
 // TestDeleteServerHandler: DELETE /api/servers/:id removes the entry from
 // the config AND the status/WOL records, persists the removal, and does not
 // reuse the freed ID.

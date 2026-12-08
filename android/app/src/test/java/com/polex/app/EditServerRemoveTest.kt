@@ -112,6 +112,10 @@ class EditServerRemoveTest {
             }
             val (code, body) = when {
                 method == "GET" && path == "/api/status" -> 200 to statusJson
+                // The detail page's edit form sources its entry from the
+                // management endpoint (GET /api/servers still returns the
+                // stored sshPassword; the same fields stand in here).
+                method == "GET" && path == "/api/servers" -> 200 to statusJson
                 method == "DELETE" && path == "/api/servers/1" -> {
                     deletes.add("$method $path auth=$auth")
                     when (deleteMode) {

@@ -356,16 +356,36 @@ func (s *state) updateServer(c *gin.Context) {
 		c.JSON(400, gin.H{"error": "bad id"})
 		return
 	}
+
+	var in Server
+	if err := c.ShouldBindJSON(&in); err != nil {
+		c.JSON(400, gin.H{"error": "invalid json: " + err.Error()})
+		return
+	}
+
 	s.mu.RLock()
-	if s.find(id) == nil {
+	existing := s.find(id)
+	if existing == nil {
 		s.mu.RUnlock()
 		c.JSON(404, gin.H{"error": "server not found"})
 		return
 	}
+	// An empty or absent incoming sshPassword keeps the stored one. The
+	// contract-2 status shape carries no password value, so the app's edit
+	// forms — and every already-shipped app version — round-trip an empty
+	// field on every save; a whole-record replace would silently destroy
+	// the stored credential (and disable SSH power-off). A new non-empty
+	// value still replaces it; there is no "clear the password" API. The
+	// restore happens BEFORE validation: the user/credential cross-check
+	// would otherwise reject a password-only server's empty round-trip as
+	// "sshUser with nothing to authenticate with".
+	if in.SshPassword == "" {
+		in.SshPassword = existing.SshPassword
+	}
 	s.mu.RUnlock()
 
-	var in Server
-	if err := s.bindAndValidate(c, &in); err != nil {
+	if err := normalize(&in); err != nil {
+		c.JSON(400, gin.H{"error": err.Error()})
 		return
 	}
 	in.ID = id

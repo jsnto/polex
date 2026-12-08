@@ -161,7 +161,7 @@ list; `backend/README.md` points here instead of repeating it.
 | GET    | `/api/servers`      | configured servers                                     |
 | POST   | `/api/servers`      | add server `{name, ip, mac?, port?, check?, sshUser?, sshKeyPath?, sshPassword?, poweroffCommand?}` |
 | POST   | `/api/servers/reorder` | set display order `{order: [id, ...]}`          |
-| PUT    | `/api/servers/:id`  | update server                                          |
+| PUT    | `/api/servers/:id`  | update server (an empty/absent `sshPassword` keeps the stored one)  |
 | DELETE | `/api/servers/:id`  | remove server                                          |
 | GET    | `/api/status`       | live status: `{id,name,ip,mac,port,check,sshUser,sshKeyPath,hasPassword,poweroffCommand,online,latencyMs,lastChecked,lastWolAt,lastShutdownAt}` (`hasPassword` is a masked presence indicator — the stored `sshPassword` value is never in this response) |
 | POST   | `/api/servers/:id/wol` | send Wake-on-LAN packet to the server's MAC (the power button's **offline** direction) |

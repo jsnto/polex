@@ -93,6 +93,15 @@ The status response never carries the stored `sshPassword` **value** —
 stored for the server). The value itself stays in the server config, which
 the management endpoint `GET /api/servers` still returns.
 
+`PUT /api/servers/:id` treats an **empty or absent `sshPassword`** as
+"keep the stored one": the status shape above no longer carries the value,
+so the app's edit forms — and every already-shipped app version —
+round-trip an empty field, and the whole-record replace must not destroy
+the stored credential (doing so would also disable SSH power-off). A new
+non-empty value still replaces the stored one; there is no "clear the
+password" API. The value is restored before validation, so a password-only
+server's empty round-trip is not rejected as a user without credential.
+
 `POST .../shutdown` powers the server off cleanly over SSH and returns
 `{"ok": true, "message": "shutdown command accepted", "lastShutdownAt": "..."}`
 (200 with `ok: false` + a distinct `message` on failure — check `ok`).

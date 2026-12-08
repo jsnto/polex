@@ -168,6 +168,41 @@ fun ServerDetailScreen(serverId: Int, onBack: () -> Unit, onAuthError: () -> Uni
         }
     }
 
+    /** Open the shared edit form fed from the management endpoint (GET
+     *  /api/servers), which still returns the stored sshPassword by design
+     *  — the status poll's contract-2 shape carries only the masked
+     *  hasPassword indicator, so freezing the form from the status row
+     *  would prefill an empty password field and the save's PUT would
+     *  round-trip it. A fetch that fails keeps this page with the inline
+     *  error instead of opening a form the user could not trust. */
+    fun openEditForm() {
+        scope.launch {
+            val result = Api.safe { Api.get("${Api.base(context)}/api/servers") }
+            when {
+                result.code == 200 -> {
+                    val list = runCatching { parseServerArray(result.body) }.getOrNull()
+                    when {
+                        list == null -> error = "Cannot load server settings (invalid server list)"
+                        else -> {
+                            val entry = list.firstOrNull { it.id == serverId }
+                            if (entry == null) {
+                                error = "Server not found."
+                            } else {
+                                editEntry = entry
+                                editing = true
+                            }
+                        }
+                    }
+                }
+                Disconnect.requiresReauth(result.code) -> {
+                    // Token rejected by a REACHABLE backend: back to login.
+                    onAuthError()
+                }
+                else -> error = "Server error ${result.code}: ${friendlyError(result.body)}"
+            }
+        }
+    }
+
     // Edit mode: take over this screen with the shared add/edit form, fed
     // by the frozen [editEntry] (see its declaration). The form's Danger
     // zone carries the destructive remove-server action; after a
@@ -305,13 +340,7 @@ fun ServerDetailScreen(serverId: Int, onBack: () -> Unit, onAuthError: () -> Uni
                         // The destructive remove-server action lives in the
                         // edit form's Danger zone, not here.
                         OutlinedButton(
-                            onClick = {
-                                editEntry = SrvEntry(
-                                    s.id, s.name, s.ip, s.mac, s.port, s.check,
-                                    s.sshUser, s.sshKeyPath, s.sshPassword, s.poweroffCommand,
-                                )
-                                editing = true
-                            },
+                            onClick = { openEditForm() },
                             modifier = Modifier.fillMaxWidth(),
                         ) {
                             Text("Edit settings")
