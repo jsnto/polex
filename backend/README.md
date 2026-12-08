@@ -73,7 +73,7 @@ after `POLEX_TOKEN_TTL` (default 30 days) and die on backend restart.
     "check": "tcp",
     "sshUser": "root",
     "sshKeyPath": "/app/keys/polex",
-    "sshPassword": "",
+    "hasPassword": false,
     "poweroffCommand": "",
     "online": true,
     "latencyMs": 3,
@@ -88,6 +88,11 @@ after `POLEX_TOKEN_TTL` (default 30 days) and die on backend restart.
 WOL is sent via UDP to `255.255.255.255:9`, the server's /24 subnet
 broadcast, and any `WOL_BROADCAST` targets.
 
+The status response never carries the stored `sshPassword` **value** —
+`hasPassword` is a masked presence indicator (true when a password is
+stored for the server). The value itself stays in the server config, which
+the management endpoint `GET /api/servers` still returns.
+
 `POST .../shutdown` powers the server off cleanly over SSH and returns
 `{"ok": true, "message": "shutdown command accepted", "lastShutdownAt": "..."}`
 (200 with `ok: false` + a distinct `message` on failure — check `ok`).
@@ -99,7 +104,7 @@ version (behind the usual bearer token, like the rest of the `/api` routes
 except health/login):
 
 ```json
-{"build": {"sha": "949685f0a1b2c3d4", "date": "2026-01-15T12:34:56Z"}, "contract": 1}
+{"build": {"sha": "949685f0a1b2c3d4", "date": "2026-01-15T12:34:56Z"}, "contract": 2}
 ```
 
 - **`build`** identifies the build, not a version number: the commit SHA
@@ -108,7 +113,8 @@ except health/login):
   Dockerfile and `scripts/start-backend.sh`). When the flags are unset the
   values read as *not a real build* (`"sha": "dev"`,
   `"date": "unspecified"`), never as a version.
-- **`contract`** is the API contract version (currently `1`). **Bump rule:**
+- **`contract`** is the API contract version (currently `2` — contract 2
+  is the `GET /api/status` shape without the `sshPassword` value). **Bump rule:**
   bump it by 1 ONLY when a backend change affects the app — a new or
   changed endpoint, or a changed response field the app reads; internal-only
   changes (health checks, WOL, config storage, logging) never bump it. The

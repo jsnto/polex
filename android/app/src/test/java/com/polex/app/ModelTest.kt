@@ -168,6 +168,65 @@ class ModelTest {
         assertTrue(base.copy(sshUser = "root", sshKeyPath = "/keys/polex", sshPassword = "secret").sshConfigured())
     }
 
+    // ---- hasPassword presence indicator (API contract 2) --------------------------------
+
+    @Test
+    fun sshConfiguredReadsTheMaskedHasPasswordIndicator() {
+        // The contract-2 status shape: no sshPassword value, only the
+        // masked hasPassword indicator. A password-only SSH server (no key
+        // path) must still gate power off as configured.
+        val contract2 = """
+            [
+              {
+                "id": 1, "name": "NAS", "ip": "192.168.1.10", "mac": "",
+                "port": 22, "check": "tcp", "sshUser": "root", "sshKeyPath": "",
+                "hasPassword": true, "poweroffCommand": "",
+                "online": true, "latencyMs": 0, "lastChecked": "never",
+                "lastWolAt": "", "lastShutdownAt": ""
+              }
+            ]
+        """.trimIndent()
+        val items = parseStatusArray(contract2)
+        assertEquals(1, items.size)
+        assertEquals("", items[0].sshPassword) // the value is no longer in the response
+        assertTrue(items[0].hasPassword)
+        assertTrue(items[0].sshConfigured())
+
+        // Indicator false and no value: not configured (a user alone is off).
+        val none = parseStatusArray(contract2.replace("\"hasPassword\": true", "\"hasPassword\": false"))
+        assertEquals("", none[0].sshPassword)
+        assertFalse(none[0].hasPassword)
+        assertFalse(none[0].sshConfigured())
+
+        // No user is never configured, even with the indicator set.
+        val noUser = parseStatusArray(contract2.replace("\"sshUser\": \"root\"", "\"sshUser\": \"\""))
+        assertTrue(noUser[0].hasPassword)
+        assertFalse(noUser[0].sshConfigured())
+    }
+
+    @Test
+    fun sshConfiguredFallsBackToTheEchoedPasswordOnOldBackends() {
+        // The contract-1 status shape: the value is echoed and hasPassword
+        // is absent — the fallback keeps password-only servers usable until
+        // the backend is on contract 2.
+        val contract1 = """
+            [
+              {
+                "id": 1, "name": "NAS", "ip": "192.168.1.10", "mac": "",
+                "port": 22, "check": "tcp", "sshUser": "root", "sshKeyPath": "",
+                "sshPassword": "pw", "poweroffCommand": "",
+                "online": true, "latencyMs": 0, "lastChecked": "never",
+                "lastWolAt": "", "lastShutdownAt": ""
+              }
+            ]
+        """.trimIndent()
+        val items = parseStatusArray(contract1)
+        assertEquals(1, items.size)
+        assertEquals("pw", items[0].sshPassword)
+        assertFalse(items[0].hasPassword) // the absent field parses as false
+        assertTrue(items[0].sshConfigured())
+    }
+
     // ---- parseBackendBuild (GET /api/version) --------------------------------
 
     @Test

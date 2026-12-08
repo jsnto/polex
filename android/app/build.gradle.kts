@@ -13,8 +13,8 @@ android {
         applicationId = "com.polex.app"
         minSdk = 26
         targetSdk = 34
-        versionCode = 5
-        versionName = "1.6"
+        versionCode = 6
+        versionName = "1.7"
     }
 
     // Stable release signing key. The store + its passwords live OUTSIDE

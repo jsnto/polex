@@ -12,9 +12,10 @@ data class SrvStatus(
     val mac: String,
     val port: Int,
     val check: String,   // "tcp" (default) or "ping"
-    val sshUser: String,   // SSH power-off (with sshKeyPath and/or sshPassword); user alone = off
+    val sshUser: String,   // SSH power-off (with sshKeyPath and/or a password); user alone = off
     val sshKeyPath: String, // path to the private key on the backend host
-    val sshPassword: String, // password auth; fallback after a rejected key (direct when no key)
+    val hasPassword: Boolean = false, // masked presence indicator (API contract 2+): a password is stored; the status carries no value
+    val sshPassword: String, // pre-contract-2 backends echo the value here; contract-2+ backends send "" (hasPassword is the truth)
     val poweroffCommand: String = "", // command run over SSH on power off; empty = backend default (sudo systemctl poweroff)
     val online: Boolean,
     val latencyMs: Long,
@@ -36,6 +37,7 @@ fun parseStatusArray(body: String): List<SrvStatus> {
             check = o.optString("check", "tcp"),
             sshUser = o.optString("sshUser"),
             sshKeyPath = o.optString("sshKeyPath"),
+            hasPassword = o.optBoolean("hasPassword"),
             sshPassword = o.optString("sshPassword"),
             poweroffCommand = o.optString("poweroffCommand"),
             online = o.optBoolean("online"),
@@ -82,8 +84,12 @@ fun parseServerArray(body: String): List<SrvEntry> {
 
 /** True when SSH power-off is usable for this server (mirrors the backend's
  *  `sshConfigured`: the user plus at least one credential — key path and/or
- *  password — like an empty MAC disables WOL). */
-fun SrvStatus.sshConfigured(): Boolean = sshUser.isNotEmpty() && (sshKeyPath.isNotEmpty() || sshPassword.isNotEmpty())
+ *  password — like an empty MAC disables WOL). The password is read from the
+ *  masked [SrvStatus.hasPassword] indicator on API-contract-2+ backends
+ *  (GET /api/status no longer carries the value); [SrvStatus.sshPassword] is
+ *  the fallback for backends that still echo it (contract 1). */
+fun SrvStatus.sshConfigured(): Boolean =
+    sshUser.isNotEmpty() && (sshKeyPath.isNotEmpty() || hasPassword || sshPassword.isNotEmpty())
 
 fun serverToJson(
     name: String,

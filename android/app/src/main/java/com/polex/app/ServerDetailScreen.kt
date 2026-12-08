@@ -292,7 +292,7 @@ fun ServerDetailScreen(serverId: Int, onBack: () -> Unit, onAuthError: () -> Uni
                             if (s.sshConfigured()) {
                                 val creds = buildList {
                                     if (s.sshKeyPath.isNotEmpty()) add("key ${s.sshKeyPath}")
-                                    if (s.sshPassword.isNotEmpty()) add("password")
+                                    if (s.hasPassword || s.sshPassword.isNotEmpty()) add("password")
                                 }.joinToString(" + ")
                                 "as ${s.sshUser} ($creds)"
                             } else {

@@ -41,7 +41,7 @@ type StatusView struct {
 	Check           string `json:"check"`
 	SshUser         string `json:"sshUser"`
 	SshKeyPath      string `json:"sshKeyPath"`
-	SshPassword     string `json:"sshPassword"`
+	HasPassword     bool   `json:"hasPassword"` // masked presence indicator: an sshPassword is stored for this server; the value itself never appears in the status response
 	PoweroffCommand string `json:"poweroffCommand"`
 	Online          bool   `json:"online"`
 	LatencyMs       int64  `json:"latencyMs"`
@@ -239,7 +239,7 @@ func (s *state) setStatus(sv Server, online bool, ms int64, when string) {
 		Check:           sv.Check,
 		SshUser:         sv.SshUser,
 		SshKeyPath:      sv.SshKeyPath,
-		SshPassword:     sv.SshPassword,
+		HasPassword:     sv.SshPassword != "",
 		PoweroffCommand: sv.PoweroffCommand,
 		Online:          online,
 		LatencyMs:       ms,
@@ -326,7 +326,7 @@ func (s *state) listStatus(c *gin.Context) {
 	for _, sv := range s.servers {
 		v, ok := s.status[sv.ID]
 		if !ok {
-			v = StatusView{ID: sv.ID, Name: sv.Name, IP: sv.IP, MAC: sv.MAC, Port: sv.Port, Check: sv.Check, SshUser: sv.SshUser, SshKeyPath: sv.SshKeyPath, SshPassword: sv.SshPassword, PoweroffCommand: sv.PoweroffCommand, LastChecked: "never"}
+			v = StatusView{ID: sv.ID, Name: sv.Name, IP: sv.IP, MAC: sv.MAC, Port: sv.Port, Check: sv.Check, SshUser: sv.SshUser, SshKeyPath: sv.SshKeyPath, HasPassword: sv.SshPassword != "", PoweroffCommand: sv.PoweroffCommand, LastChecked: "never"}
 		}
 		out = append(out, v)
 	}

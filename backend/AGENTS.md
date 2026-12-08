@@ -139,7 +139,7 @@ login).
 | POST   | `/api/servers/:id/wol` | sends WOL; returns `{ok, message, lastWolAt}` (200 even on WOL failure — check `ok`) |
 | POST   | `/api/servers/:id/shutdown` | clean SSH shutdown (sends the server's poweroff command, default `sudo systemctl poweroff`; key then password auth); 400 when the server has no usable SSH config (`sshUser` plus a key path and/or password); 200 `{ok, message, lastShutdownAt}` (check `ok` — 200 on run failures too) |
 
-`GET /api/status` item: `{id, name, ip, mac, port, check, sshUser, sshKeyPath, sshPassword, poweroffCommand, online, latencyMs, lastChecked, lastWolAt, lastShutdownAt}`.
+`GET /api/status` item: `{id, name, ip, mac, port, check, sshUser, sshKeyPath, hasPassword, poweroffCommand, online, latencyMs, lastChecked, lastWolAt, lastShutdownAt}`. The response never carries the stored `sshPassword` value — `hasPassword` is a masked presence indicator (API contract 2; the value stays in the config that `GET /api/servers` returns).
 `lastChecked` is `"never"` if the first check hasn't completed.
 `lastWolAt`/`lastShutdownAt` record the last attempt (even failed ones);
 in-memory only (cleared on backend restart).
