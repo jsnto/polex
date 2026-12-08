@@ -161,12 +161,12 @@ list; `backend/README.md` points here instead of repeating it.
 | GET    | `/api/servers`      | configured servers                                     |
 | POST   | `/api/servers`      | add server `{name, ip, mac?, port?, check?, sshUser?, sshKeyPath?, sshPassword?, poweroffCommand?}` |
 | POST   | `/api/servers/reorder` | set display order `{order: [id, ...]}`          |
-| PUT    | `/api/servers/:id`  | update server                                          |
+| PUT    | `/api/servers/:id`  | update server (an empty/absent `sshPassword` keeps the stored one)  |
 | DELETE | `/api/servers/:id`  | remove server                                          |
-| GET    | `/api/status`       | live status: `{id,name,ip,mac,port,check,sshUser,sshKeyPath,sshPassword,poweroffCommand,online,latencyMs,lastChecked,lastWolAt,lastShutdownAt}` |
+| GET    | `/api/status`       | live status: `{id,name,ip,mac,port,check,sshUser,sshKeyPath,hasPassword,poweroffCommand,online,latencyMs,lastChecked,lastWolAt,lastShutdownAt}` (`hasPassword` is a masked presence indicator — the stored `sshPassword` value is never in this response) |
 | POST   | `/api/servers/:id/wol` | send Wake-on-LAN packet to the server's MAC (the power button's **offline** direction) |
 | POST   | `/api/servers/:id/shutdown` | clean SSH shutdown (sends the server's poweroff command, default `sudo systemctl poweroff`; key then password auth) (the power button's **online** direction) |
-| GET    | `/api/version`        | build stamp + API contract `{"build":{"sha":"…","date":"…"},"contract":1}` (injected at build time; `backend/version.go`) |
+| GET    | `/api/version`        | build stamp + API contract `{"build":{"sha":"…","date":"…"},"contract":2}` (injected at build time; `backend/version.go`) |
 
 WOL packets are sent via UDP to `255.255.255.255:9` **and** to the /24 subnet
 broadcast of the server's IP (e.g. `192.168.1.255:9`), plus any addresses in

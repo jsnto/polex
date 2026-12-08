@@ -16,7 +16,7 @@ import "github.com/gin-gonic/gin"
 // never bump it. The app keeps its own required minimum (app constant
 // REQUIRED_API_CONTRACT, starts at 1) and warns only when the backend
 // reports a contract BELOW that minimum — never the other way around.
-const Contract = 1
+const Contract = 2
 
 // Build stamp: which commit the backend was built from, and when. Injected
 // at build time with linker flags (see the Dockerfile and
@@ -44,6 +44,11 @@ var (
 // degrades to its neutral unknown-version state — settings footer shows
 // "unreachable", no crash, no spurious mismatch warning — until it
 // self-updates to v1.6, which reads `build` + `contract`.
+//
+// Contract history: 1 → 2 when GET /api/status stopped echoing the stored
+// sshPassword value — the status shape now carries only the masked
+// hasPassword presence indicator (contract-1 backends still echo the
+// value; the app parses both).
 func (s *state) version(c *gin.Context) {
 	c.JSON(200, gin.H{
 		"build": gin.H{

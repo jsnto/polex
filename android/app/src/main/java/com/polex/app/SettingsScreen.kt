@@ -1114,6 +1114,13 @@ fun EditServerScreen(
                         visualTransformation = PasswordVisualTransformation(),
                         modifier = Modifier.fillMaxWidth(),
                     )
+                    if (!isNew && server != null) {
+                        Text(
+                            "A stored SSH password can't be cleared through this form: saving keeps the stored password. Enter a new value to replace it.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                     OutlinedTextField(
                         value = poweroffCommand,
                         onValueChange = { poweroffCommand = it },

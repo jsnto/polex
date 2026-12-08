@@ -41,7 +41,7 @@ type StatusView struct {
 	Check           string `json:"check"`
 	SshUser         string `json:"sshUser"`
 	SshKeyPath      string `json:"sshKeyPath"`
-	SshPassword     string `json:"sshPassword"`
+	HasPassword     bool   `json:"hasPassword"` // masked presence indicator: an sshPassword is stored for this server; the value itself never appears in the status response
 	PoweroffCommand string `json:"poweroffCommand"`
 	Online          bool   `json:"online"`
 	LatencyMs       int64  `json:"latencyMs"`
@@ -239,7 +239,7 @@ func (s *state) setStatus(sv Server, online bool, ms int64, when string) {
 		Check:           sv.Check,
 		SshUser:         sv.SshUser,
 		SshKeyPath:      sv.SshKeyPath,
-		SshPassword:     sv.SshPassword,
+		HasPassword:     sv.SshPassword != "",
 		PoweroffCommand: sv.PoweroffCommand,
 		Online:          online,
 		LatencyMs:       ms,
@@ -326,7 +326,7 @@ func (s *state) listStatus(c *gin.Context) {
 	for _, sv := range s.servers {
 		v, ok := s.status[sv.ID]
 		if !ok {
-			v = StatusView{ID: sv.ID, Name: sv.Name, IP: sv.IP, MAC: sv.MAC, Port: sv.Port, Check: sv.Check, SshUser: sv.SshUser, SshKeyPath: sv.SshKeyPath, SshPassword: sv.SshPassword, PoweroffCommand: sv.PoweroffCommand, LastChecked: "never"}
+			v = StatusView{ID: sv.ID, Name: sv.Name, IP: sv.IP, MAC: sv.MAC, Port: sv.Port, Check: sv.Check, SshUser: sv.SshUser, SshKeyPath: sv.SshKeyPath, HasPassword: sv.SshPassword != "", PoweroffCommand: sv.PoweroffCommand, LastChecked: "never"}
 		}
 		out = append(out, v)
 	}
@@ -356,16 +356,36 @@ func (s *state) updateServer(c *gin.Context) {
 		c.JSON(400, gin.H{"error": "bad id"})
 		return
 	}
+
+	var in Server
+	if err := c.ShouldBindJSON(&in); err != nil {
+		c.JSON(400, gin.H{"error": "invalid json: " + err.Error()})
+		return
+	}
+
 	s.mu.RLock()
-	if s.find(id) == nil {
+	existing := s.find(id)
+	if existing == nil {
 		s.mu.RUnlock()
 		c.JSON(404, gin.H{"error": "server not found"})
 		return
 	}
+	// An empty or absent incoming sshPassword keeps the stored one. The
+	// contract-2 status shape carries no password value, so the app's edit
+	// forms — and every already-shipped app version — round-trip an empty
+	// field on every save; a whole-record replace would silently destroy
+	// the stored credential (and disable SSH power-off). A new non-empty
+	// value still replaces it; there is no "clear the password" API. The
+	// restore happens BEFORE validation: the user/credential cross-check
+	// would otherwise reject a password-only server's empty round-trip as
+	// "sshUser with nothing to authenticate with".
+	if in.SshPassword == "" {
+		in.SshPassword = existing.SshPassword
+	}
 	s.mu.RUnlock()
 
-	var in Server
-	if err := s.bindAndValidate(c, &in); err != nil {
+	if err := normalize(&in); err != nil {
+		c.JSON(400, gin.H{"error": err.Error()})
 		return
 	}
 	in.ID = id

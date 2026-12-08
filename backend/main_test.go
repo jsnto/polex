@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"reflect"
+	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -426,6 +427,89 @@ func TestUpdateServerHandler(t *testing.T) {
 	}
 }
 
+// TestUpdateServerKeepsStoredPasswordOnEmptyRoundTrip: the app's edit flow
+// round-trips the server record it was shown — and since the contract-2
+// status shape carries no sshPassword value, every already-shipped app
+// version sends an empty one on every save. The update must therefore
+// treat an empty or absent incoming sshPassword as "keep the stored one"
+// (restored before validation, so a password-only server's edit is not
+// rejected as a user without credential), while a new non-empty value
+// still replaces it. The whole-record replace must never destroy the
+// stored credential.
+func TestUpdateServerKeepsStoredPasswordOnEmptyRoundTrip(t *testing.T) {
+	r, _ := crudRouter(t, []Server{
+		{ID: 1, Name: "NAS", IP: "127.0.0.1", MAC: "AA:BB:CC:DD:EE:01", Port: 22, Check: "tcp",
+			SshUser: "root", SshKeyPath: "/app/keys/polex", SshPassword: "keep-me-secret"},
+		{ID: 2, Name: "PS", IP: "127.0.0.1", Port: 22, Check: "tcp",
+			SshUser: "polex", SshPassword: "pw-only-secret"}, // password-only credential
+	}...)
+
+	// (a) The shipped-app round-trip: every field as the status shows it,
+	// password empty. The other fields update; the password survives.
+	code, body := apiRequest(r, http.MethodPut, "/api/servers/1",
+		`{"name":"nas-renamed","ip":"127.0.0.1","mac":"aa:bb:cc:dd:ee:01","port":22,"check":"tcp","sshUser":"root","sshKeyPath":"/app/keys/polex","sshPassword":"","poweroffCommand":"echo bye"}`)
+	if code != http.StatusOK {
+		t.Fatalf("status = %d (body %s)", code, body)
+	}
+	if strings.Contains(body, "keep-me-secret") || strings.Contains(body, `"sshPassword"`) {
+		t.Errorf("update response carries a secret: %s", body)
+	}
+	if !strings.Contains(body, `"hasPassword":true`) {
+		t.Errorf("update response = %s, want hasPassword:true (the password was kept)", body)
+	}
+
+	// (b) A password-only server: the same empty round-trip must not be
+	// rejected by the user/credential cross-check and must keep the
+	// password — otherwise every save of such a server 400s.
+	code, body = apiRequest(r, http.MethodPut, "/api/servers/2",
+		`{"name":"ps-renamed","ip":"127.0.0.1","mac":"","port":22,"check":"tcp","sshUser":"polex","sshKeyPath":"","sshPassword":"","poweroffCommand":""}`)
+	if code != http.StatusOK {
+		t.Fatalf("status = %d (body %s), want 200 (empty password restored before validation)", code, body)
+	}
+
+	// (c) An absent sshPassword key altogether: the same keep semantics.
+	code, body = apiRequest(r, http.MethodPut, "/api/servers/1",
+		`{"name":"nas-renamed","ip":"127.0.0.1","mac":"AA:BB:CC:DD:EE:01","port":22,"check":"tcp","sshUser":"root","sshKeyPath":"/app/keys/polex","poweroffCommand":"echo bye"}`)
+	if code != http.StatusOK {
+		t.Fatalf("status = %d (body %s)", code, body)
+	}
+
+	// (d) Both passwords survive on disk and the edits landed.
+	d := configFileContents(t)
+	if d.Servers[0].SshPassword != "keep-me-secret" || d.Servers[0].Name != "nas-renamed" || d.Servers[0].PoweroffCommand != "echo bye" {
+		t.Fatalf("data.json server 1 = %+v, want the kept password with the other fields updated", d.Servers[0])
+	}
+	if d.Servers[1].SshPassword != "pw-only-secret" || d.Servers[1].Name != "ps-renamed" {
+		t.Fatalf("data.json server 2 = %+v, want the kept password-only credential", d.Servers[1])
+	}
+
+	// (e) The masked indicator still reports the credential on the status
+	// shape, so the app's sshConfigured keeps the power-off enabled.
+	code, body = apiRequest(r, http.MethodGet, "/api/status", "")
+	if code != http.StatusOK {
+		t.Fatalf("status code = %d (body %s)", code, body)
+	}
+	var views []StatusView
+	if err := json.Unmarshal([]byte(body), &views); err != nil {
+		t.Fatalf("body: %v (%s)", err, body)
+	}
+	if !views[0].HasPassword || !views[1].HasPassword {
+		t.Errorf("hasPassword = [%v %v], want [true true] after the empty round-trips",
+			views[0].HasPassword, views[1].HasPassword)
+	}
+
+	// (f) A new non-empty value still replaces the stored one.
+	code, body = apiRequest(r, http.MethodPut, "/api/servers/1",
+		`{"name":"nas-renamed","ip":"127.0.0.1","mac":"AA:BB:CC:DD:EE:01","port":22,"check":"tcp","sshUser":"root","sshKeyPath":"/app/keys/polex","sshPassword":"replaced-secret"}`)
+	if code != http.StatusOK {
+		t.Fatalf("status = %d (body %s)", code, body)
+	}
+	d = configFileContents(t)
+	if d.Servers[0].SshPassword != "replaced-secret" {
+		t.Fatalf("data.json = %+v, want the replaced password", d.Servers[0])
+	}
+}
+
 // TestDeleteServerHandler: DELETE /api/servers/:id removes the entry from
 // the config AND the status/WOL records, persists the removal, and does not
 // reuse the freed ID.
@@ -651,6 +735,161 @@ func TestListStatusHandler(t *testing.T) {
 	}
 	if items[0].LastWolAt != "2026-01-02T00:00:00Z" {
 		t.Errorf("server 1: lastWolAt = %q, want the recorded timestamp kept across checks", items[0].LastWolAt)
+	}
+}
+
+// TestStatusResponseCarriesNoSecretFields: GET /api/status never carries
+// the stored sshPassword value — the credential-bearing field is replaced
+// by the masked hasPassword presence indicator — while the rest of the
+// exact view shape (incl. the non-secret sshUser/sshKeyPath/
+// poweroffCommand) is intact. The same holds for the StatusView the
+// add/update handlers answer with.
+func TestStatusResponseCarriesNoSecretFields(t *testing.T) {
+	r, _ := crudRouter(t, []Server{
+		{ID: 1, Name: "NAS", IP: "127.0.0.1", MAC: "AA:BB:CC:DD:EE:01", Port: 22, Check: "tcp",
+			SshUser: "root", SshKeyPath: "/app/keys/polex", SshPassword: "hunter2-secret", PoweroffCommand: "echo bye"},
+		{ID: 2, Name: "WS", IP: "127.0.0.1", Port: 22, Check: "tcp"}, // no SSH at all
+		{ID: 3, Name: "PS", IP: "127.0.0.1", Port: 22, Check: "tcp",
+			SshUser: "polex", SshPassword: "pw-only-secret"}, // password-only credential
+	}...)
+
+	code, body := apiRequest(r, http.MethodGet, "/api/status", "")
+	if code != http.StatusOK {
+		t.Fatalf("status = %d (body %s)", code, body)
+	}
+
+	// No secret value and no sshPassword field anywhere in the body.
+	for _, secret := range []string{"hunter2-secret", "pw-only-secret", `"sshPassword"`} {
+		if strings.Contains(body, secret) {
+			t.Errorf("body carries %q: %s", secret, body)
+		}
+	}
+
+	// The exact view shape: the sshPassword field is gone, hasPassword is
+	// in its place, and nothing else moved.
+	var raw []map[string]any
+	if err := json.Unmarshal([]byte(body), &raw); err != nil {
+		t.Fatalf("body: %v (%s)", err, body)
+	}
+	wantKeys := []string{"check", "hasPassword", "id", "ip", "lastChecked",
+		"lastShutdownAt", "lastWolAt", "latencyMs", "mac", "name", "online",
+		"port", "poweroffCommand", "sshKeyPath", "sshUser"}
+	for i, item := range raw {
+		keys := make([]string, 0, len(item))
+		for k := range item {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		if !reflect.DeepEqual(keys, wantKeys) {
+			t.Errorf("item %d keys = %v, want the exact shape %v", i, keys, wantKeys)
+		}
+	}
+
+	// The masked indicator tracks the stored password, and the non-secret
+	// SSH fields are still there unchanged.
+	var items []StatusView
+	if err := json.Unmarshal([]byte(body), &items); err != nil {
+		t.Fatalf("body: %v (%s)", err, body)
+	}
+	if len(items) != 3 {
+		t.Fatalf("items = %+v, want 3 servers", items)
+	}
+	if !items[0].HasPassword || items[1].HasPassword || !items[2].HasPassword {
+		t.Errorf("hasPassword = [%v %v %v], want [true false true] (key+password, none, password-only)",
+			items[0].HasPassword, items[1].HasPassword, items[2].HasPassword)
+	}
+	if items[0].SshUser != "root" || items[0].SshKeyPath != "/app/keys/polex" || items[0].PoweroffCommand != "echo bye" {
+		t.Errorf("server 1 ssh fields = %+v, want the non-secret fields intact", items[0])
+	}
+	if items[2].SshUser != "polex" || items[2].SshKeyPath != "" {
+		t.Errorf("server 3 ssh fields = %+v, want user only plus the masked password", items[2])
+	}
+
+	// The add handler's StatusView answer carries the same guarantee.
+	code, body = apiRequest(r, http.MethodPost, "/api/servers",
+		`{"name":"sec","ip":"127.0.0.1","port":22,"sshUser":"root","sshPassword":"add-secret"}`)
+	if code != http.StatusOK {
+		t.Fatalf("add status = %d (body %s)", code, body)
+	}
+	if strings.Contains(body, "add-secret") || strings.Contains(body, `"sshPassword"`) {
+		t.Errorf("add response carries a secret: %s", body)
+	}
+	if !strings.Contains(body, `"hasPassword":true`) {
+		t.Errorf("add response = %s, want hasPassword:true", body)
+	}
+}
+
+// TestEngineStyleEntryCheckPath: an entry in the shape the board's
+// "ai-engine" row takes — a TCP check on a service port, no MAC (WOL off),
+// no SSH config — flows through the add → check → status path: the
+// immediate check reports the port's state (online when the port answers,
+// offline once it stops), the view keeps the no-WOL/no-SSH shape
+// (hasPassword false), and WOL is refused for the entry itself (the box's
+// wake path stays on its other entry).
+func TestEngineStyleEntryCheckPath(t *testing.T) {
+	r, st := crudRouter(t, seededServers()...)
+	port, closeLive := liveLoopbackPort(t)
+
+	code, body := apiRequest(r, http.MethodPost, "/api/servers",
+		fmt.Sprintf(`{"name":"ai-engine","ip":"127.0.0.1","port":%d,"check":"tcp"}`, port))
+	if code != http.StatusOK {
+		t.Fatalf("add status = %d (body %s)", code, body)
+	}
+	var view StatusView
+	if err := json.Unmarshal([]byte(body), &view); err != nil {
+		t.Fatalf("body: %v (%s)", err, body)
+	}
+	if view.Port != port || view.Check != "tcp" {
+		t.Errorf("view = %+v, want the engine surface: tcp on port %d", view, port)
+	}
+	if view.MAC != "" || view.SshUser != "" || view.SshKeyPath != "" || view.HasPassword {
+		t.Errorf("view = %+v, want no WOL (mac) and no SSH config on the entry", view)
+	}
+	if !view.Online {
+		t.Errorf("online = false, want true (the immediate check hits the live port)")
+	}
+
+	// The board-wide status carries the same shape and state.
+	code, body = apiRequest(r, http.MethodGet, "/api/status", "")
+	if code != http.StatusOK {
+		t.Fatalf("status = %d (body %s)", code, body)
+	}
+	var items []StatusView
+	if err := json.Unmarshal([]byte(body), &items); err != nil {
+		t.Fatalf("body: %v (%s)", err, body)
+	}
+	var eng StatusView
+	found := false
+	for _, it := range items {
+		if it.ID == view.ID {
+			eng, found = it, true
+		}
+	}
+	if !found || eng.Port != port || eng.Check != "tcp" || !eng.Online || eng.HasPassword {
+		t.Errorf("status entry = %+v, want the added entry online with the no-WOL/no-SSH shape", eng)
+	}
+
+	// No WOL on this entry: the box's wake path stays on its other entry.
+	code, body = apiRequest(r, http.MethodPost, fmt.Sprintf("/api/servers/%d/wol", view.ID), "")
+	if code != http.StatusBadRequest || !strings.Contains(body, "no mac address") {
+		t.Errorf("wol on the no-MAC entry = %d %s, want 400 with the no-mac message", code, body)
+	}
+
+	// The check path tracks the port: once it stops answering the entry
+	// reports offline (the check that catches the engine going down).
+	closeLive()
+	st.checkAll()
+	code, body = apiRequest(r, http.MethodGet, "/api/status", "")
+	if code != http.StatusOK {
+		t.Fatalf("status = %d (body %s)", code, body)
+	}
+	if err := json.Unmarshal([]byte(body), &items); err != nil {
+		t.Fatalf("body: %v (%s)", err, body)
+	}
+	for _, it := range items {
+		if it.ID == view.ID && it.Online {
+			t.Errorf("entry %d still online after its port closed: %+v", view.ID, it)
+		}
 	}
 }
 
