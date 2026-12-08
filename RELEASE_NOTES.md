@@ -4,6 +4,34 @@ The public GitHub release for a tag is published from its entry below (the
 entry is the release body). The app's **Settings → Update** pane installs
 the newest release's `polex-release.apk` asset.
 
+## v1.7
+
+The **Settings → Update** pane now catches a signing-key conflict *before*
+handing the downloaded APK to the platform installer. It reads the release
+APK's v2-signature key and compares it to the installed app's key; when
+they differ it no longer launches an installer that Android is guaranteed
+to refuse — it says so plainly: the release is signed with a different
+key, so uninstall PoleX and install the new APK from the
+[release page](https://github.com/jsnto/polex/releases). Previously this
+situation surfaced as the platform's unhelpful "App not installed /
+Package conflicts with existing package" rejection (reported on a device
+still on the debug-signed v1.4, where the v1.6 release's permanent key
+could never update in place). The post-rejection message for the same
+platform failure remains as the backstop.
+
+**If your installed PoleX predates v1.5** (the debug-signed v1.3/v1.4
+builds), in-place updates to any newer release are impossible — those
+builds' keys were per-build and are gone. **Uninstall PoleX and install
+this APK fresh** (clean install): nothing is lost, the server list and
+settings live on the backend. From v1.5 on every release is signed by the
+one permanent key and updates in place.
+
+Version 1.7 (versionCode 6) — the first release carrying the version bump
+made on the main branch after v1.6. Also includes the post-v1.6 fix to the
+SSH power-off credentials: `GET /api/status` no longer echoes a server's
+stored SSH password (it carries a masked `hasPassword` presence indicator
+instead), and the app's status parse understands both shapes.
+
 ## v1.6
 
 The settings screen now shows the backend's **build** instead of a parallel
