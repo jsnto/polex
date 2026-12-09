@@ -114,30 +114,30 @@ class UpdatePaneUiTest {
             val apkBytes = ByteArray(APK_SIZE_BYTES) { (it % 251).toByte() }
             api.downloads[APK_ASSET_NAME] = apkBytes
             api.latestBody = releaseJson(
-                tag = "v1.8",
+                tag = "v1.9",
                 assets = listOf(asset(APK_ASSET_NAME, "http://127.0.0.1:${api.port}/download/$APK_ASSET_NAME")),
             )
             val activity = openUpdatePane(routingClient(api.port))
 
             // The pane renders the running build and the unchecked state.
-            compose.onNodeWithText("polex v1.7").assertExists()
+            compose.onNodeWithText("polex v1.8").assertExists()
             compose.onNodeWithText("Check the releases page to see if a newer version is out.").assertIsDisplayed()
 
             // The check fetches the (stand-in) releases page and settles to
-            // an available update: the published v1.8 against the running 1.7.
+            // an available update: the published v1.9 against the running 1.8.
             compose.onNodeWithText("Check for latest version").performClick()
             waitFor("the check to settle to update available") {
-                compose.onNodeWithText("Update available: v1.8 (you have v1.7).").assertIsDisplayed()
+                compose.onNodeWithText("Update available: v1.9 (you have v1.8).").assertIsDisplayed()
             }
 
             // The download streams the asset (the throttled transfer keeps
             // the Downloading state observable), then settles ready.
             compose.onNodeWithText("Update to latest").performClick()
             waitFor("the download to be in flight (the throttled transfer keeps it observable)") {
-                check(compose.onAllNodesWithText("Downloading v1.8", substring = true).fetchSemanticsNodes().isNotEmpty())
+                check(compose.onAllNodesWithText("Downloading v1.9", substring = true).fetchSemanticsNodes().isNotEmpty())
             }
             waitFor("the download to settle ready") {
-                compose.onNodeWithText("Downloaded v1.8. Install it to update.").assertIsDisplayed()
+                compose.onNodeWithText("Downloaded v1.9. Install it to update.").assertIsDisplayed()
             }
 
             // The APK landed on disk with the asset's exact bytes, and the
@@ -211,8 +211,8 @@ class UpdatePaneUiTest {
             openUpdatePane(routingClient(api.port))
 
             compose.onNodeWithText("Check for latest version").performClick()
-            waitFor("the check to settle up to date (the published v1.2 is older than the running 1.7)") {
-                compose.onNodeWithText("You're up to date (current version v1.7).").assertIsDisplayed()
+            waitFor("the check to settle up to date (the published v1.2 is older than the running 1.8)") {
+                compose.onNodeWithText("You're up to date (current version v1.8).").assertIsDisplayed()
             }
             // No update to take: the download and install actions stay
             // disabled.
@@ -222,7 +222,7 @@ class UpdatePaneUiTest {
             // The menu row's live subtitle says the same once back on the menu.
             compose.onNodeWithContentDescription("Back").performClick()
             waitFor("the menu row to show the up-to-date state") {
-                compose.onNodeWithText("Up to date (v1.7)").assertExists()
+                compose.onNodeWithText("Up to date (v1.8)").assertExists()
             }
         } finally {
             api.stop()
@@ -243,7 +243,7 @@ class UpdatePaneUiTest {
         try {
             api.downloads[APK_ASSET_NAME] = ByteArray(APK_SIZE_BYTES) { (it % 251).toByte() }
             api.latestBody = releaseJson(
-                tag = "v1.8",
+                tag = "v1.9",
                 assets = listOf(asset(APK_ASSET_NAME, "http://127.0.0.1:${api.port}/download/$APK_ASSET_NAME")),
             )
             val activity = openUpdatePane(routingClient(api.port))
@@ -281,7 +281,7 @@ class UpdatePaneUiTest {
         try {
             api.downloads[APK_ASSET_NAME] = ByteArray(APK_SIZE_BYTES) { (it % 251).toByte() }
             api.latestBody = releaseJson(
-                tag = "v1.8",
+                tag = "v1.9",
                 assets = listOf(asset(APK_ASSET_NAME, "http://127.0.0.1:${api.port}/download/$APK_ASSET_NAME")),
             )
             val activity = openUpdatePane(routingClient(api.port))
@@ -307,7 +307,7 @@ class UpdatePaneUiTest {
             check(shadowOf(activity).peekNextStartedActivity() == null) {
                 "no settings intent may launch when neither action resolves"
             }
-            compose.onNodeWithText("Downloaded v1.8. Install it to update.").assertIsDisplayed()
+            compose.onNodeWithText("Downloaded v1.9. Install it to update.").assertIsDisplayed()
             compose.onNodeWithText("Install now").assertIsEnabled()
         } finally {
             api.stop()
@@ -327,7 +327,7 @@ class UpdatePaneUiTest {
         try {
             api.downloads[APK_ASSET_NAME] = ByteArray(APK_SIZE_BYTES) { (it % 251).toByte() }
             api.latestBody = releaseJson(
-                tag = "v1.8",
+                tag = "v1.9",
                 assets = listOf(asset(APK_ASSET_NAME, "http://127.0.0.1:${api.port}/download/$APK_ASSET_NAME")),
             )
             val activity = openUpdatePane(routingClient(api.port))
@@ -373,7 +373,7 @@ class UpdatePaneUiTest {
             }
             compose.onNodeWithText("Uninstall PoleX", substring = true).assertIsDisplayed()
             compose.onNodeWithText("https://github.com/jsnto/polex/releases", substring = true).assertIsDisplayed()
-            compose.onNodeWithText("Downloaded v1.8. Install it to update.").assertDoesNotExist()
+            compose.onNodeWithText("Downloaded v1.9. Install it to update.").assertDoesNotExist()
             compose.onNodeWithText("Install now").assertIsNotEnabled()
         } finally {
             api.stop()
@@ -392,7 +392,7 @@ class UpdatePaneUiTest {
         try {
             api.downloads[APK_ASSET_NAME] = ByteArray(APK_SIZE_BYTES) { (it % 251).toByte() }
             api.latestBody = releaseJson(
-                tag = "v1.8",
+                tag = "v1.9",
                 assets = listOf(asset(APK_ASSET_NAME, "http://127.0.0.1:${api.port}/download/$APK_ASSET_NAME")),
             )
             val activity = openUpdatePane(routingClient(api.port))
@@ -414,9 +414,9 @@ class UpdatePaneUiTest {
             manager.onInstallResult(ActivityResult(Activity.RESULT_OK, null))
 
             waitFor("the success to settle the pane installed") {
-                compose.onNodeWithText("Installed v1.8", substring = true).assertIsDisplayed()
+                compose.onNodeWithText("Installed v1.9", substring = true).assertIsDisplayed()
             }
-            compose.onNodeWithText("Downloaded v1.8. Install it to update.").assertDoesNotExist()
+            compose.onNodeWithText("Downloaded v1.9. Install it to update.").assertDoesNotExist()
             // The installed build only runs after a restart: re-checking in
             // this OLD process would just re-offer what was just installed.
             compose.onNodeWithText("Install now").assertIsNotEnabled()
@@ -438,7 +438,7 @@ class UpdatePaneUiTest {
         try {
             api.downloads[APK_ASSET_NAME] = ByteArray(APK_SIZE_BYTES) { (it % 251).toByte() }
             api.latestBody = releaseJson(
-                tag = "v1.8",
+                tag = "v1.9",
                 assets = listOf(asset(APK_ASSET_NAME, "http://127.0.0.1:${api.port}/download/$APK_ASSET_NAME")),
             )
             val activity = openUpdatePane(routingClient(api.port))
@@ -459,7 +459,7 @@ class UpdatePaneUiTest {
             // callback delivers a RESULT_CANCELED with NO failure extra.
             manager.onInstallResult(ActivityResult(Activity.RESULT_CANCELED, null))
 
-            compose.onNodeWithText("Downloaded v1.8. Install it to update.").assertIsDisplayed()
+            compose.onNodeWithText("Downloaded v1.9. Install it to update.").assertIsDisplayed()
             compose.onNodeWithText("Install now").assertIsEnabled()
         } finally {
             api.stop()
@@ -498,14 +498,14 @@ class UpdatePaneUiTest {
         val api = FakeReleasesApi().also { it.start() }
         try {
             api.latestBody = releaseJson(
-                tag = "v1.8",
+                tag = "v1.9",
                 assets = listOf(asset("release-notes.txt", "http://127.0.0.1:${api.port}/download/release-notes.txt")),
             )
             openUpdatePane(routingClient(api.port))
 
             compose.onNodeWithText("Check for latest version").performClick()
             waitFor("the check to report the update (the release has no APK asset)") {
-                compose.onNodeWithText("Update available: v1.8 (you have v1.7).").assertIsDisplayed()
+                compose.onNodeWithText("Update available: v1.9 (you have v1.8).").assertIsDisplayed()
             }
             compose.onNodeWithText("Update to latest").performClick()
             waitFor("the refusal message") {
@@ -552,7 +552,7 @@ class UpdatePaneUiTest {
             // own signature).
             api.downloads[APK_ASSET_NAME] = SyntheticV2Apk.apk(SyntheticV2Apk.FIXTURE_SIGNER_CERT)
             api.latestBody = releaseJson(
-                tag = "v1.8",
+                tag = "v1.9",
                 assets = listOf(asset(APK_ASSET_NAME, "http://127.0.0.1:${api.port}/download/$APK_ASSET_NAME")),
             )
             val activity = openUpdatePane(routingClient(api.port))
@@ -571,7 +571,7 @@ class UpdatePaneUiTest {
             // The ready-to-install state is gone (the staged APK dies with
             // the uninstall the remedy asks for) and no installer launch
             // was even attempted.
-            compose.onNodeWithText("Downloaded v1.8. Install it to update.").assertDoesNotExist()
+            compose.onNodeWithText("Downloaded v1.9. Install it to update.").assertDoesNotExist()
             compose.onNodeWithText("Install now").assertIsNotEnabled()
             check(shadowOf(activity).peekNextStartedActivity() == null) {
                 "no intent may launch when the signing keys conflict"
@@ -591,7 +591,7 @@ class UpdatePaneUiTest {
             // no ActivityResult route registered, so fire-and-forget).
             api.downloads[APK_ASSET_NAME] = SyntheticV2Apk.apk(SyntheticV2Apk.FIXTURE_SIGNER_CERT)
             api.latestBody = releaseJson(
-                tag = "v1.8",
+                tag = "v1.9",
                 assets = listOf(asset(APK_ASSET_NAME, "http://127.0.0.1:${api.port}/download/$APK_ASSET_NAME")),
             )
             val activity = openUpdatePane(routingClient(api.port))
@@ -644,17 +644,17 @@ class UpdatePaneUiTest {
     }
 
     /**
-     * Drives the real pane to ReadyToInstall (check → the published v1.8
-     * is newer than the running v1.7 → the streamed download settles).
+     * Drives the real pane to ReadyToInstall (check → the published v1.9
+     * is newer than the running v1.8 → the streamed download settles).
      */
     private fun driveToReadyToInstall() {
         compose.onNodeWithText("Check for latest version").performClick()
         waitFor("the check to settle to update available") {
-            compose.onNodeWithText("Update available: v1.8 (you have v1.7).").assertIsDisplayed()
+            compose.onNodeWithText("Update available: v1.9 (you have v1.8).").assertIsDisplayed()
         }
         compose.onNodeWithText("Update to latest").performClick()
         waitFor("the download to settle ready") {
-            compose.onNodeWithText("Downloaded v1.8. Install it to update.").assertIsDisplayed()
+            compose.onNodeWithText("Downloaded v1.9. Install it to update.").assertIsDisplayed()
         }
     }
 

@@ -54,13 +54,14 @@ private val DotRed = Color(0xFFF44336)
  * vertical resize — is declared in `res/xml/polex_widget_info.xml`): a
  * colored `N/M UP` hero with the data-freshness line under it, then a
  * grid of server cells (dot + name; offline = red dot + red name — the
- * `off` label drops at 1×1 width). Data comes from the status cache kept
+ * `off` label drops at 1×1 width) — the FULL list, every server, no
+ * "+N more" truncation. Data comes from the status cache kept
  * fresh by [StatusWorker].
  *
  * Display settings (Settings → Widget, stored in [Prefs], applied at
  * render time for every offered placement):
- *  - grid columns: 2 (the default look) = dot + name pairs, one row of
- *    two cells; 1 = one row per server (see [widgetGridRows]);
+ *  - grid columns: 1 (the default look) = one row per server;
+ *    2 = dot + name pairs per row (see [widgetGridRows]);
  *  - which servers to show: the stored selection, `null` = all (the
  *    default); stale ids (removed servers) are dropped silently by
  *    [resolveWidgetServers] — never rendered, never a crash.
@@ -97,12 +98,12 @@ private val DotRed = Color(0xFFF44336)
  * [widgetVerticalLayout] fits the layout into the budget: the FULL
  * layout is kept when it fits; otherwise the COMPACT layout drops the
  * secondary freshness line (the hero verdict and the server grid carry
- * the state); if that still doesn't fit, grid rows drop from the bottom
- * into the "+N more" count — but never past the row floor: at every
- * legal allocation (≥ the 40 dp declared floor) at least one server row
- * renders, and the "+N more" line carries the remainder, never the
- * entire list. The fit is span-agnostic: the widget cannot read its own
- * span from the stable options API (only the cell position), so the
+ * the state). The grid rows are NEVER dropped — the full list always
+ * renders; a host allocation too short for it is clipped at the bottom
+ * by the launcher (the hero and the earliest servers stay visible — the
+ * 34 dp non-optional parts fit the 40 dp floor), never truncated behind
+ * a "+N more" line. The fit is span-agnostic: the widget cannot read its
+ * own span from the stable options API (only the cell position), so the
  * layout is pinned to the tightest 1-row cell and every offered size
  * renders the same content top-aligned (a 2-row allocation — short-row
  * launchers — is 2×pitch ≥ 80 dp, which the fit rules always accommodate).
@@ -117,10 +118,14 @@ private val DotRed = Color(0xFFF44336)
  * the next row down).
  *
  * Glance notes:
- *  - Column allows at most 10 children: hero (1) + freshness (1) + at
- *    most 3 grid rows (the per-mode [widgetMaxCells] budget) + overflow
- *    (1) = at most 6; the grid shows at most [widgetMaxCells] servers (a
- *    "+N" line for the rest), the app shows the full list.
+ *  - A Glance layout (widget-mode `Column`/`Row`) supports at most 10
+ *    children — children beyond it are silently TRUNCATED from the
+ *    output, which would hide servers — so the grid rows render directly
+ *    in the root column only while hero (1) + freshness (1) + rows stay
+ *    ≤ 10 ([widgetGridFitsRootLayout]); beyond that a single nested grid
+ *    column carries them, split into 10-row group columns when the row
+ *    count itself exceeds the cap ([widgetGridRowGroups]). The grid
+ *    shows ALL servers — no "+N more" line; the app shows the same list.
  *  - Glance 1.1.0 `RowScope` has no `weight` (`defaultWeight` only shares
  *    space between cells, it can't cap name width), so the two-column
  *    grid is built from two equal `defaultWeight` half-Columns per row
@@ -139,7 +144,6 @@ class ServerWidget : GlanceAppWidget() {
         private val heroHeight = WIDGET_HERO_HEIGHT_DP.dp
         private val freshHeight = WIDGET_FRESHNESS_HEIGHT_DP.dp
         private val cellHeight = WIDGET_GRID_ROW_HEIGHT_DP.dp
-        private val moreHeight = WIDGET_OVERFLOW_HEIGHT_DP.dp
 
         /** Refreshes all installed widget instances (call from the app/worker). */
         suspend fun refreshAll(context: Context) {
@@ -158,11 +162,11 @@ class ServerWidget : GlanceAppWidget() {
         val upCount = items.count { it.online }
         val allUp = items.isNotEmpty() && upCount == items.size
         val cacheTime = Prefs.cacheTime(context)
-        // One grid-row computation, shared by the render and the budget
+        // The FULL grid (every server — no cell budget, no "+N more"): one
+        // grid-row computation, shared by the render and the budget
         // arithmetic (the per-row heights price the tallest cell of each
         // row at the rendered size).
         val rows = widgetGridRows(items, columns)
-        val hidden = widgetOverflow(items, columns)
         // Real text measurement at the rendered font size (the wrap
         // decision — the full-name render, no ellipsis — is measured, not
         // modeled; see [nameMeasurer]). The system font scale is what
@@ -175,12 +179,11 @@ class ServerWidget : GlanceAppWidget() {
 
         // Short-cell fit (see the class KDoc and WidgetContent.kt): the
         // host's ALLOCATED height decides whether this render keeps the
-        // full layout, drops the secondary freshness line, or drops grid
-        // rows into the "+N more" count.
-        val layout = widgetVerticalLayout(rowHeights, hidden > 0, hostCellBudgetDp(context, id))
-        val shownRows = rows.take(layout.gridRows)
-        val shownRowHeights = rowHeights.take(layout.gridRows)
-        val shownHidden = items.size - shownRows.sumOf { it.size }
+        // full layout or drops the secondary freshness line. The grid
+        // rows are never dropped — the full list always renders (a host
+        // allocation too short for it is clipped at the bottom by the
+        // launcher, never truncated behind a "+N more" line).
+        val layout = widgetVerticalLayout(rowHeights, hostCellBudgetDp(context, id))
 
         // Colored by the up/down verdict (green all-up, red otherwise).
         val verdictColor = ColorProvider(if (allUp) DotGreen else DotRed)
@@ -195,7 +198,6 @@ class ServerWidget : GlanceAppWidget() {
             fontSize = 10.sp,
         )
         val freshStyle = TextStyle(color = ColorProvider(TextDim), fontSize = 8.sp)
-        val moreStyle = TextStyle(color = ColorProvider(TextDim), fontSize = 8.sp)
         val dimStyle = TextStyle(color = ColorProvider(TextDim), fontSize = 10.sp)
 
         provideContent {
@@ -241,39 +243,42 @@ class ServerWidget : GlanceAppWidget() {
                         )
                     }
 
-                    // Grid of server cells (dot + name). Two columns: each
-                    // row is two equal weighted halves — RowScope has no
-                    // per-cell `weight` (only `defaultWeight`), so a
-                    // fill-width Column per column gives the even
-                    // two-column split that reflows across the 2×1 span.
-                    // One column: one row per server, full width.
-                    shownRows.forEachIndexed { index, rowItems ->
-                        Row(
-                            modifier = GlanceModifier
-                                .fillMaxWidth()
-                                .height(shownRowHeights[index].dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            if (columns == WIDGET_COLUMNS_1) {
-                                Cell(rowItems.first(), columns, measure)
-                            } else {
-                                Column(GlanceModifier.defaultWeight()) {
-                                    Cell(rowItems.first(), columns, measure)
-                                }
-                                if (rowItems.size > 1) {
-                                    Column(GlanceModifier.defaultWeight()) {
-                                        Cell(rowItems.last(), columns, measure)
+                    // Grid of server cells (dot + name) — the FULL list.
+                    // Two columns: each row is two equal weighted halves
+                    // — RowScope has no per-cell `weight` (only
+                    // `defaultWeight`), so a fill-width Column per column
+                    // gives the even two-column split that reflows across
+                    // the 2×1 span. One column: one row per server, full
+                    // width. The rows render directly in the root column
+                    // while hero + freshness + rows stay inside the
+                    // Glance 10-child cap (children beyond it are silently
+                    // truncated from the widget — which would hide
+                    // servers); beyond it a single nested grid column
+                    // carries them, in 10-row group columns when the row
+                    // count itself exceeds the cap (see the class KDoc).
+                    if (widgetGridFitsRootLayout(rows.size, layout.showFreshness)) {
+                        rows.forEachIndexed { index, rowItems ->
+                            GridRow(rowItems, columns, rowHeights[index], measure)
+                        }
+                    } else {
+                        val groups = widgetGridRowGroups(rows)
+                        var start = 0
+                        Column(GlanceModifier.fillMaxSize()) {
+                            groups.forEach { group ->
+                                if (groups.size == 1) {
+                                    group.forEachIndexed { i, rowItems ->
+                                        GridRow(rowItems, columns, rowHeights[start + i], measure)
+                                    }
+                                } else {
+                                    Column(GlanceModifier.fillMaxWidth()) {
+                                        group.forEachIndexed { i, rowItems ->
+                                            GridRow(rowItems, columns, rowHeights[start + i], measure)
+                                        }
                                     }
                                 }
+                                start += group.size
                             }
                         }
-                    }
-                    if (shownHidden > 0) {
-                        Text(
-                            text = "+$shownHidden more",
-                            modifier = GlanceModifier.height(moreHeight),
-                            style = moreStyle,
-                        )
                     }
                 }
             }
@@ -289,8 +294,14 @@ class ServerWidget : GlanceAppWidget() {
      * allocations of a responsive host, and the render must fit the
      * smallest of them). Hosts that don't report an allocation (pre-API
      * 31, a host that never pushes sizes, or an error reading the
-     * options) get the 89 dp default budget, which always fits the full
-     * layout and keeps the historical render — as do sub-floor reads:
+     * options) get the 89 dp default budget, which holds the two-column
+     * shape's full layout (the six-server live-inventory worst case,
+     * 84 dp — 3 rows) but not the default one-column shape's (six
+     * servers = 6 rows: 108 dp full / 98 dp compact at uniform row
+     * heights): one-column inventories past 4 rows render compact
+     * there, and from six uniform rows the launcher clips the bottom
+     * excess (9 dp at six uniform rows; a wrapped 18 dp row brings the
+     * clip to five) — as do sub-floor reads:
      * [widgetBudgetDp] rejects any allocation below the widget's declared
      * 40 dp height floor as implausible. See WidgetContent.kt for the
      * budgets and the pinned arithmetic.
@@ -347,6 +358,36 @@ class ServerWidget : GlanceAppWidget() {
                 false,
             )
             layout.lineCount
+        }
+    }
+
+    /**
+     * One grid row: 1 column = a single full-width cell; 2 columns = two
+     * equal `defaultWeight` half-Columns (RowScope has no per-cell
+     * `weight`, so a fill-width Column per column is the even split that
+     * reflows across the 2×1 span). The fixed [heightDp] row keeps the
+     * rows tight (see the class KDoc).
+     */
+    @Composable
+    private fun GridRow(row: List<SrvStatus>, columns: Int, heightDp: Int, measure: NameMeasurer) {
+        Row(
+            modifier = GlanceModifier
+                .fillMaxWidth()
+                .height(heightDp.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (columns == WIDGET_COLUMNS_1) {
+                Cell(row.first(), columns, measure)
+            } else {
+                Column(GlanceModifier.defaultWeight()) {
+                    Cell(row.first(), columns, measure)
+                }
+                if (row.size > 1) {
+                    Column(GlanceModifier.defaultWeight()) {
+                        Cell(row.last(), columns, measure)
+                    }
+                }
+            }
         }
     }
 

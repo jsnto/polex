@@ -10,19 +10,23 @@ import org.junit.Test
  * applies at every offered placement (1×1/2×1 everywhere, plus 1×2/2×2 on
  * short-row launchers):
  *
- *  - column modes: 2 columns (default) = dot + name pairs per row, 1 column
- *    = one row per server, and the per-mode 1×1 vertical budget (6 cells
- *    vs 3 rows) plus the "+N more" overflow count;
+ *  - column modes: 1 column (default) = one row per server, 2 columns =
+ *    dot + name pairs per row; the grid renders the FULL server list — no
+ *    cell budget, no "+N more" overflow count (that truncation is gone);
+ *  - the Glance 10-child layout cap (children beyond it are silently
+ *    truncated from the widget output — which would hide servers): the
+ *    rows render directly in the root layout only while hero +
+ *    [freshness] + rows ≤ 10 ([widgetGridFitsRootLayout]); beyond that a
+ *    nested grid column carries them, split into 10-row group columns
+ *    when the row count itself exceeds the cap ([widgetGridRowGroups]);
  *  - short-cell fit: the per-render vertical layout against the host's
  *    vertical budget — the full layout when it fits, the compact layout
- *    (secondary freshness line dropped) when it doesn't, and grid rows
- *    dropped into the overflow count when even that doesn't fit the 64 dp
- *    documented tight case (the Samsung One UI short-row host) — with the
- *    ROW FLOOR: at every legal allocation (≥ the 40 dp declared cell
- *    floor) at least one server row renders, and the "+N more" line
- *    carries only the remainder beyond what fits, never the entire list
- *    (the S26 Ultra regression: a sub-48 dp allocation drove the pre-fix
- *    fit to the hero-only render — zero server rows + "+N more"); the
+ *    (secondary freshness line dropped) when it doesn't; the grid rows
+ *    are NEVER dropped (the full list always renders) — a host allocation
+ *    too short for the full list is clipped at the bottom by the launcher
+ *    (the 34dp non-optional parts — 4dp top padding + 18dp hero + one
+ *    12dp row — fit the 40 dp declared cell floor, so the hero and at
+ *    least one server row stay visible at every legal allocation); the
  *    budget itself is the host-reported allocation (OPTION_APPWIDGET_SIZES,
  *    API 31+) with the IMPLAUSIBLE-READ GUARD (a launcher cannot allocate
  *    below the widget's declared 40 dp floor, so a sub-floor read is
@@ -40,8 +44,10 @@ import org.junit.Test
  *    down while the measured count exceeds the two-line wrapped row) —
  *    and the rows price their line boxes at the rendered size (font ×
  *    font scale) into the budget arithmetic (the six-server
- *    live-inventory worst case is 84 dp at the default scale and the 89 dp
- *    default budget);
+ *    live-inventory worst case in the two-column shape is 84 dp at the
+ *    default scale and the 89 dp default budget — in the one-column
+ *    shape it is six rows: 108 dp full / 98 dp compact at uniform row
+ *    heights);
  *  - server selection: `null` = all servers (the default), an explicit set
  *    = only those, in live-list order;
  *  - stale-selection handling: ids of removed servers are dropped silently
@@ -120,114 +126,409 @@ class WidgetContentTest {
     /** The uniform 12dp per-row heights ([WIDGET_GRID_ROW_HEIGHT_DP] per row). */
     private fun uniformRows(gridRows: Int): List<Int> = List(gridRows) { WIDGET_GRID_ROW_HEIGHT_DP }
 
+    /** The pinned full-layout height for [rows] uniform rows: 18 hero + 10 freshness + 12/row + 8 padding. */
+    private fun fullUniformDp(rows: Int): Int = WIDGET_HERO_HEIGHT_DP + WIDGET_FRESHNESS_HEIGHT_DP + rows * WIDGET_GRID_ROW_HEIGHT_DP + WIDGET_VERTICAL_PADDING_DP
+
+    /** The pinned compact-layout height for [rows] uniform rows (no freshness line): 18 hero + 12/row + 8 padding. */
+    private fun compactUniformDp(rows: Int): Int = WIDGET_HERO_HEIGHT_DP + rows * WIDGET_GRID_ROW_HEIGHT_DP + WIDGET_VERTICAL_PADDING_DP
+
+    /**
+     * The non-optional parts of any render, dp — 4dp top padding + the
+     * 18dp hero + one uniform 12dp grid row: this always fits the 40dp
+     * declared cell floor, so the hero and at least one server row are
+     * visible at every legal allocation even when the full list exceeds
+     * the allocation (the launcher clips the bottom).
+     */
+    private val TOP_VISIBLE_PARTS_DP = 34
+
     // --- column modes ---
 
     @Test
     fun normalizeClampsToTheSupportedModes() {
         assertEquals(WIDGET_COLUMNS_1, normalizeWidgetColumns(WIDGET_COLUMNS_1))
         assertEquals(WIDGET_COLUMNS_2, normalizeWidgetColumns(WIDGET_COLUMNS_2))
-        // Anything else (a corrupted/corruptable stored value) falls back to
-        // the two-column default rather than an unknown mode.
-        assertEquals(WIDGET_COLUMNS_2, normalizeWidgetColumns(0))
-        assertEquals(WIDGET_COLUMNS_2, normalizeWidgetColumns(3))
-        assertEquals(WIDGET_COLUMNS_2, normalizeWidgetColumns(-1))
+        // Anything else (a corrupted/corruptable stored value) falls back
+        // to the one-column default rather than an unknown mode.
+        assertEquals(WIDGET_COLUMNS_1, normalizeWidgetColumns(0))
+        assertEquals(WIDGET_COLUMNS_1, normalizeWidgetColumns(3))
+        assertEquals(WIDGET_COLUMNS_1, normalizeWidgetColumns(-1))
     }
 
     @Test
-    fun defaultLayoutIsTwoColumns() {
-        assertEquals(WIDGET_COLUMNS_2, WIDGET_COLUMNS_DEFAULT)
+    fun defaultLayoutIsOneColumn() {
+        assertEquals(WIDGET_COLUMNS_1, WIDGET_COLUMNS_DEFAULT)
     }
 
     @Test
-    fun budgetsFitThe1x1CellPerMode() {
-        // 2 columns: 6 cells = 3 rows; 1 column: 3 rows.
-        assertEquals(6, widgetMaxCells(WIDGET_COLUMNS_2))
-        assertEquals(3, widgetMaxCells(WIDGET_COLUMNS_1))
-        // Out-of-range modes budget the default (2-column) size.
-        assertEquals(6, widgetMaxCells(7))
-        // The per-mode budget's worst case — 18dp hero + 10dp freshness +
-        // 12dp per row + 10dp "+N more" + 8dp padding, via the shared
-        // widgetLayoutHeightDp arithmetic — must fit the 89dp default host
-        // budget (the tightest historically measured 1×1 cell, A52), in
-        // BOTH modes.
-        for (columns in listOf(WIDGET_COLUMNS_1, WIDGET_COLUMNS_2)) {
-            val budget = widgetMaxCells(columns)
-            val rows = (budget + columns - 1) / columns
-            val worstCaseDp = widgetLayoutHeightDp(uniformRows(rows), freshness = true, overflow = true)
+    fun gridRowsAreTheFullListInBothModes() {
+        // No cell budget, no truncation: every server becomes a row
+        // (1 column) or pairs up into rows (2 columns — an odd count
+        // keeps a trailing single cell).
+        val live = (1..9).map { srv(it) }
+        val one = widgetGridRows(live, WIDGET_COLUMNS_1)
+        assertEquals(9, one.size)
+        assertEquals(live.map { it.id }, one.map { row -> row.single().id })
+        val two = widgetGridRows(live, WIDGET_COLUMNS_2)
+        assertEquals(5, two.size)
+        assertEquals(listOf(1, 2), two[0].map { it.id })
+        assertEquals(listOf(7, 8), two[3].map { it.id })
+        // An odd count in 2 columns keeps a trailing single cell.
+        assertEquals(1, two.last().size)
+        assertEquals(9, two.last().single().id)
+        // Nothing dropped in either mode.
+        assertEquals(9, one.sumOf { it.size })
+        assertEquals(9, two.sumOf { it.size })
+        // An empty list is an empty grid (the "no data" render).
+        assertEquals(0, widgetGridRows(emptyList(), WIDGET_COLUMNS_1).size)
+        assertEquals(0, widgetGridRows(emptyList(), WIDGET_COLUMNS_2).size)
+    }
+
+    // --- Glance 10-child layout cap (children beyond it are silently
+    // truncated from the widget output — which would hide servers) ---
+
+    @Test
+    fun theLayoutChildCapIsPinned() {
+        // The documented app-widget limit: a Glance Column/Row supports up
+        // to 10 children; the render keeps every layout inside it.
+        assertEquals(10, WIDGET_MAX_LAYOUT_CHILDREN)
+    }
+
+    @Test
+    fun rowsFitTheRootLayoutDirectlyWhileTheCapHolds() {
+        // Hero (1) + the optional freshness line (1) + rows ≤ 10: so up
+        // to 9 rows fit without the freshness line, up to 8 with it.
+        for (rows in 0..(WIDGET_MAX_LAYOUT_CHILDREN - 1)) {
             assertTrue(
-                "$columns-column worst case $worstCaseDp dp exceeds the $WIDGET_HOST_BUDGET_DEFAULT_DP dp default budget",
-                worstCaseDp <= WIDGET_HOST_BUDGET_DEFAULT_DP,
+                "$rows rows without the freshness line fit the root layout",
+                widgetGridFitsRootLayout(rows, freshness = false),
             )
         }
+        for (rows in 0..(WIDGET_MAX_LAYOUT_CHILDREN - 2)) {
+            assertTrue(
+                "$rows rows with the freshness line fit the root layout",
+                widgetGridFitsRootLayout(rows, freshness = true),
+            )
+        }
+        // The edges: 10 rows without the line would be the 11th child, and
+        // 10 rows with the line the 12th.
+        assertFalse(widgetGridFitsRootLayout(WIDGET_MAX_LAYOUT_CHILDREN, freshness = false))
+        assertFalse(widgetGridFitsRootLayout(WIDGET_MAX_LAYOUT_CHILDREN, freshness = true))
+        assertFalse(widgetGridFitsRootLayout(WIDGET_MAX_LAYOUT_CHILDREN + 1, freshness = false))
     }
 
     @Test
-    fun twoColumnRowsAreDotNamePairs() {
-        val live = (1..6).map { srv(it) }
-        val rows = widgetGridRows(live, WIDGET_COLUMNS_2)
-        assertEquals(3, rows.size)
-        assertEquals(listOf(1, 2), rows[0].map { it.id })
-        assertEquals(listOf(3, 4), rows[1].map { it.id })
-        assertEquals(listOf(5, 6), rows[2].map { it.id })
-        // An odd count within the budget keeps a trailing single cell.
-        val rows5 = widgetGridRows(live.take(5), WIDGET_COLUMNS_2)
-        assertEquals(1, rows5.last().size)
-        assertEquals(5, rows5.last().first().id)
-        // Past the budget the cap applies (6 cells), not the odd count.
-        val rows7 = widgetGridRows((1..7).map { srv(it) }, WIDGET_COLUMNS_2)
-        assertEquals(3, rows7.size)
-        assertEquals(listOf(5, 6), rows7.last().map { it.id })
-    }
-
-    @Test
-    fun oneColumnRowsAreOneServerPerRow() {
-        val live = (1..3).map { srv(it) }
-        val rows = widgetGridRows(live, WIDGET_COLUMNS_1)
-        assertEquals(3, rows.size)
-        assertEquals(live.map { it.id }, rows.map { row -> row.single().id })
-    }
-
-    @Test
-    fun bothModesCapAtTheBudgetAndReportTheOverflow() {
-        val live = (1..9).map { srv(it) }
-        val two = widgetGridRows(live, WIDGET_COLUMNS_2)
-        assertEquals(3, two.size) // 6 cells capped
-        assertEquals(3, widgetOverflow(live, WIDGET_COLUMNS_2)) // "+3 more"
-
-        val one = widgetGridRows(live, WIDGET_COLUMNS_1)
-        assertEquals(3, one.size) // 3 rows capped
-        assertEquals(6, widgetOverflow(live, WIDGET_COLUMNS_1)) // "+6 more"
-
-        // Nothing past the budget → no overflow line.
-        assertEquals(0, widgetOverflow(live.take(6), WIDGET_COLUMNS_2))
-        assertEquals(0, widgetOverflow(live.take(3), WIDGET_COLUMNS_1))
+    fun rowGroupsChunkAtTheLayoutChildCap() {
+        // ≤10 rows: a single group (the wrapped grid renders them directly
+        // inside the grid wrapper column).
+        val single = widgetGridRowGroups(List(9) { listOf(srv(it + 1)) })
+        assertEquals(1, single.size)
+        assertEquals(9, single[0].size)
+        // 10 rows: still one group (exactly at the cap).
+        assertEquals(1, widgetGridRowGroups(List(10) { listOf(srv(it + 1)) }).size)
+        // 12 rows: 10 + 2.
+        val twelve = widgetGridRowGroups(List(12) { listOf(srv(it + 1)) })
+        assertEquals(listOf(10, 2), twelve.map { it.size })
+        // 100 rows: 10 groups of 10 (the wrapper's own cap — every row
+        // renders; 100 grid rows = 100 servers in 1 column / 200 in 2).
+        val hundred = widgetGridRowGroups(List(100) { listOf(srv(it + 1)) })
+        assertEquals(10, hundred.size)
+        assertEquals(List(10) { 10 }, hundred.map { it.size })
+        // The groups are consecutive slices of the rows (order kept — the
+        // render prices the group's rows with the GLOBAL row heights).
+        val rows = List(12) { i -> listOf(srv(i + 1)) }
+        val groups = widgetGridRowGroups(rows)
+        assertEquals(rows.subList(0, 10), groups[0])
+        assertEquals(rows.subList(10, 12), groups[1])
+        // Empty grid: no groups.
+        assertEquals(0, widgetGridRowGroups(emptyList()).size)
     }
 
     // --- short-cell (compact) vertical layout ---
 
     @Test
     fun layoutHeightArithmeticIsPinnedPerComponent() {
-        // 18 hero + [10 freshness] + 12/row + [10 overflow] + 8 padding
-        // (uniform 12dp rows).
-        assertEquals(82, widgetLayoutHeightDp(uniformRows(3), true, true))  // full worst case
-        assertEquals(72, widgetLayoutHeightDp(uniformRows(3), false, true)) // compact worst case
-        assertEquals(62, widgetLayoutHeightDp(uniformRows(3), false, false))
-        assertEquals(50, widgetLayoutHeightDp(uniformRows(2), false, false))
-        assertEquals(48, widgetLayoutHeightDp(uniformRows(1), true, false))
-        assertEquals(58, widgetLayoutHeightDp(uniformRows(1), true, true))
-        assertEquals(26, widgetLayoutHeightDp(uniformRows(0), false, false)) // hero + padding only
+        // 18 hero + [10 freshness] + 12/row + 8 padding (uniform 12dp
+        // rows).
+        assertEquals(72, widgetLayoutHeightDp(uniformRows(3), true))  // full, 3 rows
+        assertEquals(62, widgetLayoutHeightDp(uniformRows(3), false)) // compact, 3 rows
+        assertEquals(50, widgetLayoutHeightDp(uniformRows(2), false))
+        assertEquals(48, widgetLayoutHeightDp(uniformRows(1), true))
+        assertEquals(38, widgetLayoutHeightDp(uniformRows(1), false))
+        assertEquals(26, widgetLayoutHeightDp(uniformRows(0), false)) // hero + padding only
         // The per-row-height form prices wrapped rows the same way
-        // (18 + [10] + Σrows + [10] + 8): the six-server live-inventory
-        // shape (18/12/18 — two wrapped rows) is 84dp full / 74dp compact,
-        // and the row-floor shape with a wrapped first row is 18+18+10+8.
-        assertEquals(84, widgetLayoutHeightDp(listOf(18, 12, 18), true, false))
-        assertEquals(74, widgetLayoutHeightDp(listOf(18, 12, 18), false, false))
-        assertEquals(54, widgetLayoutHeightDp(listOf(18), false, true))
+        // (18 + [10] + Σrows + 8): the six-server live-inventory shape
+        // (18/12/18 — two wrapped rows) is 84dp full / 74dp compact.
+        assertEquals(84, widgetLayoutHeightDp(listOf(18, 12, 18), true))
+        assertEquals(74, widgetLayoutHeightDp(listOf(18, 12, 18), false))
         // uniformRows is the uniform 12dp per-row form (12 × rows).
         assertEquals(
-            widgetLayoutHeightDp(listOf(12, 12, 12), true, true),
-            widgetLayoutHeightDp(uniformRows(3), true, true),
+            widgetLayoutHeightDp(listOf(12, 12, 12), true),
+            widgetLayoutHeightDp(uniformRows(3), true),
         )
+    }
+
+    // --- full list, no truncation: the compact layout keeps every row ---
+
+    @Test
+    fun theFitDecisionNeverDropsGridRows() {
+        // Every shape, every budget: the layout renders ALL rows (the
+        // "+N more" row-drop is gone). The allocation either holds the
+        // chosen shape (allocatedHeightDp ≤ budget) or the compact shape
+        // exceeds it — the launcher then clips the bottom of the render
+        // (allocatedHeightDp reports the pinned compact height).
+        for (budget in 40..160) {
+            for (rows in 1..12) {
+                val layout = widgetVerticalLayout(uniformRows(rows), budget)
+                assertEquals("$budget dp / $rows rows: all rows render", rows, layout.gridRows)
+                val full = fullUniformDp(rows)
+                val compact = compactUniformDp(rows)
+                if (full <= budget) {
+                    assertTrue("$budget dp: full layout keeps the freshness line", layout.showFreshness)
+                    assertEquals(full, layout.allocatedHeightDp)
+                } else if (compact <= budget) {
+                    assertFalse(layout.showFreshness)
+                    assertEquals(compact, layout.allocatedHeightDp)
+                } else {
+                    // Clipped: all rows render, the compact height exceeds
+                    // the allocation, and the top-visible parts fit it.
+                    assertFalse(layout.showFreshness)
+                    assertEquals(compact, layout.allocatedHeightDp)
+                    assertTrue(
+                        "$budget dp: the $TOP_VISIBLE_PARTS_DP dp non-optional parts fit the allocation",
+                        TOP_VISIBLE_PARTS_DP <= budget,
+                    )
+                }
+            }
+        }
+        // The empty grid (no servers — the "no data" render) keeps fitting
+        // every allocation.
+        for (budget in 40..160) {
+            val layout = widgetVerticalLayout(uniformRows(0), budget)
+            assertEquals(0, layout.gridRows)
+            assertTrue("$budget dp: empty render exceeds the allocation", layout.allocatedHeightDp <= budget)
+        }
+    }
+
+    @Test
+    fun shortBudgetDropsOnlyTheFreshnessLineAndKeepsEveryRow() {
+        // 3 rows at the 64 dp tight case: full 72 dp > 64 → compact 62 dp
+        // ≤ 64 — the secondary line drops, ALL three rows stay (the old
+        // behavior dropped one row into "+1 more").
+        val layout = widgetVerticalLayout(uniformRows(3), WIDGET_HOST_BUDGET_SHORT_DP)
+        assertEquals(3, layout.gridRows)
+        assertFalse(layout.showFreshness)
+        assertEquals(62, layout.allocatedHeightDp)
+        // 4 rows at 64 dp: compact 74 dp > 64 — all four rows still
+        // render; the 10dp excess is what the launcher clips (the top
+        // 34dp — hero + first row — stays visible).
+        val tight = widgetVerticalLayout(uniformRows(4), WIDGET_HOST_BUDGET_SHORT_DP)
+        assertEquals(4, tight.gridRows)
+        assertFalse(tight.showFreshness)
+        assertEquals(74, tight.allocatedHeightDp)
+        assertTrue(tight.allocatedHeightDp > WIDGET_HOST_BUDGET_SHORT_DP) // the clip
+    }
+
+    @Test
+    fun budgetIsTheHostReportedAllocationWithTheDefaultFallback() {
+        // A reported allocation (the host's allocated height in dp) is the
+        // budget, whatever it is — the fit rules then decide the layout.
+        assertEquals(84, widgetBudgetDp(84))
+        assertEquals(64, widgetBudgetDp(64))
+        assertEquals(116, widgetBudgetDp(116))
+        // No allocation (the host didn't report one — pre-API 31, or a
+        // host that never pushes OPTION_APPWIDGET_SIZES) → the 89dp
+        // default, which holds the two-column shape's full layout (the
+        // six-server worst case, 84dp — 3 rows); the default 1-column
+        // shape is 108dp full / 98dp compact at six uniform rows, so it
+        // renders compact there and clips the 9dp bottom excess.
+        assertEquals(WIDGET_HOST_BUDGET_DEFAULT_DP, widgetBudgetDp(null))
+    }
+
+    @Test
+    fun subFloorAllocationsAreImplausibleAndFallBackToTheDefault() {
+        // The launcher cannot allocate a widget below its declared 40 dp
+        // height floor (minHeight/minResizeHeight in polex_widget_info.xml),
+        // so any read below the floor is implausible — a corrupted or
+        // misinterpreted report — and gets the 89 dp default budget
+        // instead of a degenerate fit. The degenerate non-positive reads
+        // are sub-floor too and fall back the same way.
+        assertEquals(WIDGET_HOST_BUDGET_DEFAULT_DP, widgetBudgetDp(WIDGET_CELL_FLOOR_DP - 1))
+        assertEquals(WIDGET_HOST_BUDGET_DEFAULT_DP, widgetBudgetDp(34))
+        assertEquals(WIDGET_HOST_BUDGET_DEFAULT_DP, widgetBudgetDp(0))
+        assertEquals(WIDGET_HOST_BUDGET_DEFAULT_DP, widgetBudgetDp(-12))
+        // The floor itself is LEGAL — a host that reports the widget's
+        // declared minimum as its candidate allocation is at the floor,
+        // not below it: the read is trusted, and the fit rules keep the
+        // hero and the earliest server rows visible at it.
+        assertEquals(WIDGET_CELL_FLOOR_DP, widgetBudgetDp(WIDGET_CELL_FLOOR_DP))
+        // Every legal allocation at/above the floor passes through as the
+        // budget, unchanged.
+        for (dp in WIDGET_CELL_FLOOR_DP..160) assertEquals("$dp dp", dp, widgetBudgetDp(dp))
+    }
+
+    @Test
+    fun s26CollapseAllocationPinsTheRegression() {
+        // The S26 Ultra report (the PR #15 build): the placed 1-row widget
+        // rendered only the hero row ("6/6 UP") + "+6 more" — ZERO server
+        // rows, with six servers live. Its One UI launcher reports a
+        // sub-48 dp allocation for the 1-row placement — the minimal one
+        // is the 40 dp declared floor itself (a launcher can't allocate
+        // below the widget's declared minimum, so the smallest report it
+        // can push is 40 dp). The fix that pinned the regression: the
+        // implausible-read guard (sub-floor reads rejected to the 89dp
+        // default) — and now, with the truncation gone entirely, the
+        // render at the 40 dp floor keeps ALL rows (no row-drop at all):
+        // the compact layout (all three rows, no freshness line, 62dp)
+        // exceeds the 40dp allocation by 22dp — the launcher clips the
+        // bottom, but the hero + the first row of two servers are visible
+        // (the 34dp non-optional parts fit the floor), and a sub-floor
+        // read (e.g. 39 dp) is rejected to the 89dp default, where the
+        // full layout — all three rows — renders unclipped.
+        val servers = (1..6).map { srv(it) }
+        val rows = widgetGridRows(servers, WIDGET_COLUMNS_2)
+        assertEquals(3, rows.size)
+        assertEquals(6, rows.sumOf { it.size })
+        val layout = widgetVerticalLayout(uniformRows(rows.size), widgetBudgetDp(40))
+        assertEquals("all rows render at the 40dp floor (no truncation)", 3, layout.gridRows)
+        assertFalse(layout.showFreshness)
+        assertEquals(widgetLayoutHeightDp(uniformRows(3), false), layout.allocatedHeightDp) // 62dp
+        // Every allocation the S26 plausibly reports — 40..47 dp, all
+        // below the 62dp compact render — keeps ALL rows: the bottom
+        // clips, the top 34dp (hero + first row) stays visible.
+        for (budget in 40..47) {
+            val l = widgetVerticalLayout(uniformRows(rows.size), widgetBudgetDp(budget))
+            assertEquals("$budget dp must keep all three rows", 3, l.gridRows)
+            assertTrue("$budget dp: the top-visible parts fit", TOP_VISIBLE_PARTS_DP <= widgetBudgetDp(budget))
+        }
+        // The implausible-read guard still holds: 39 dp is rejected to
+        // the 89dp default, where the full layout renders.
+        assertEquals(WIDGET_HOST_BUDGET_DEFAULT_DP, widgetBudgetDp(39))
+        val defaultLayout = widgetVerticalLayout(uniformRows(rows.size), widgetBudgetDp(39))
+        assertEquals(3, defaultLayout.gridRows)
+        assertTrue(defaultLayout.showFreshness)
+    }
+
+    @Test
+    fun theFullListRendersAtEveryLegalAllocation() {
+        // The offer matrix can produce exactly these allocations: a 1-row
+        // cell of 40..80dp (the declared height range) or a 2-row cell of
+        // 2×pitch on a short-row launcher (pitch 40..79dp → 80..158dp).
+        // At EVERY allocation from the 40dp declared floor up, the grid
+        // renders ALL of its rows (never a dropped row, never a "+N more"
+        // line), and at every allocation ≥ the compact shape the render
+        // fits the allocation; below it the launcher clips the bottom —
+        // the hero and the earliest server rows stay visible.
+        val budgets = (40..80).toSet() + (40..79).map { 2 * it }.toSet()
+        for (budget in budgets) {
+            for (rows in 1..12) {
+                val layout = widgetVerticalLayout(uniformRows(rows), budget)
+                assertEquals("$budget dp / $rows rows: the full list renders", rows, layout.gridRows)
+                val compact = compactUniformDp(rows)
+                if (budget >= compact) {
+                    assertTrue(
+                        "$budget dp: the ${layout.allocatedHeightDp}dp render exceeds the allocation",
+                        layout.allocatedHeightDp <= budget,
+                    )
+                } else {
+                    // Clipped at the bottom: the pinned compact height is
+                    // reported, and the top-visible parts fit.
+                    assertEquals(compact, layout.allocatedHeightDp)
+                    assertTrue(
+                        "$budget dp: the $TOP_VISIBLE_PARTS_DP dp non-optional parts fit the allocation",
+                        TOP_VISIBLE_PARTS_DP <= budget,
+                    )
+                }
+            }
+        }
+    }
+
+    @Test
+    fun sixServersTwoColumnsFitThreeRowsWithNoOverflow() {
+        // Six servers, the 2-column mode: 3 rows of two cells — all six
+        // listed (the full list), so NO "+N more" line — in the 89dp-class
+        // 1×1 cell and in every stretched (2-row) cell.
+        val servers = (1..6).map { srv(it) }
+        val rows = widgetGridRows(servers, WIDGET_COLUMNS_2)
+        assertEquals(3, rows.size)
+        assertEquals(6, rows.sumOf { it.size })
+        // 89 dp-class 1×1 (A52; the Pixel measures ≈116 dp — the same
+        // default-budget class): the full layout — 72 dp, freshness line
+        // kept — holds, and all three rows render.
+        for (budget in intArrayOf(89, 116)) {
+            val layout = widgetVerticalLayout(uniformRows(rows.size), budget)
+            assertEquals("$budget dp: all six must fit as 3 rows", 3, layout.gridRows)
+            assertTrue("$budget dp: the full layout keeps the freshness line", layout.showFreshness)
+            assertEquals(widgetLayoutHeightDp(uniformRows(3), true), layout.allocatedHeightDp)
+            // All servers listed → nothing hidden, no overflow line.
+            assertEquals(0, servers.size - rows.take(layout.gridRows).sumOf { it.size })
+        }
+        // Every stretched (2-row) allocation — 2×pitch, pitch 40..79dp →
+        // 80..158dp, short-row launchers: all six still fit as 3 rows
+        // (without the overflow line the full layout is 72dp, so even the
+        // 80-81dp edge keeps it — freshness line included).
+        for (pitch in 40..79) {
+            val budget = 2 * pitch
+            val layout = widgetVerticalLayout(uniformRows(rows.size), budget)
+            assertEquals("stretched ${budget}dp: all six must fit as 3 rows", 3, layout.gridRows)
+            assertEquals(
+                "stretched ${budget}dp: no servers hidden",
+                0, servers.size - rows.take(layout.gridRows).sumOf { it.size },
+            )
+            assertTrue("stretched ${budget}dp: the render fits", layout.allocatedHeightDp <= budget)
+            if (budget >= fullUniformDp(3)) assertTrue("stretched ${budget}dp: full layout kept", layout.showFreshness)
+        }
+    }
+
+    @Test
+    fun sixServersOneColumnAt1x1ListsAllSixAndClipsTheBottom() {
+        // Six servers, 1-column mode, 1×1 (89dp-class): the full list is
+        // six rows — full layout 108dp, compact 98dp, both past the 89dp
+        // default budget: the compact shape renders ALL six rows and the
+        // launcher clips the 9dp bottom excess (the hero + the first rows
+        // stay visible). No truncation, no "+3 more".
+        val servers = (1..6).map { srv(it) }
+        val rows = widgetGridRows(servers, WIDGET_COLUMNS_1)
+        assertEquals(6, rows.size)
+        assertEquals(listOf(1, 2, 3, 4, 5, 6), rows.map { it.single().id })
+        val layout = widgetVerticalLayout(uniformRows(rows.size), WIDGET_HOST_BUDGET_DEFAULT_DP)
+        assertEquals("all six servers render", 6, layout.gridRows)
+        assertFalse(layout.showFreshness) // 108dp full > 89dp budget
+        assertEquals(98, layout.allocatedHeightDp) // compact 26 + 72
+        assertTrue("the 9dp bottom clips", layout.allocatedHeightDp > WIDGET_HOST_BUDGET_DEFAULT_DP)
+        // No servers hidden behind an affordance.
+        assertEquals(0, servers.size - rows.take(layout.gridRows).sumOf { it.size })
+        // A taller allocation (the 2×1/2×2 stretched cells, ≥108dp) keeps
+        // the full layout — all six rows AND the freshness line.
+        val tall = widgetVerticalLayout(uniformRows(rows.size), 116)
+        assertEquals(6, tall.gridRows)
+        assertTrue(tall.showFreshness)
+        assertEquals(108, tall.allocatedHeightDp)
+    }
+
+    @Test
+    fun twoRowCellAllocationsKeepTheFullLayoutOrClipTheBottom() {
+        // A 2-row offer (short-row launchers only) allocates 2×pitch ≥
+        // 2×40dp = 80dp (the 40dp minResize floor). All rows always
+        // render; the allocation holds the full layout when ≥ full, the
+        // compact shape when ≥ compact, and clips the bottom below that.
+        for (pitch in 40..79) {
+            val budget = 2 * pitch
+            for (rows in 0..8) {
+                val layout = widgetVerticalLayout(uniformRows(rows), budget)
+                assertEquals("$budget dp: all $rows rows render", rows, layout.gridRows)
+                val full = fullUniformDp(rows)
+                val compact = compactUniformDp(rows)
+                if (budget >= full) {
+                    assertTrue("$budget dp: full layout must be kept", layout.showFreshness)
+                    assertEquals(full, layout.allocatedHeightDp)
+                } else if (budget >= compact) {
+                    assertFalse(layout.showFreshness)
+                    assertEquals(compact, layout.allocatedHeightDp)
+                } else {
+                    assertEquals(compact, layout.allocatedHeightDp) // the clip
+                }
+            }
+        }
     }
 
     // --- full-name render (no ellipsis) ---
@@ -238,8 +539,8 @@ class WidgetContentTest {
         // the dot + spacer, 11dp), 2 columns a half (floor).
         assertEquals(66, widgetNameWidthBudgetDp(WIDGET_COLUMNS_1))
         assertEquals(27, widgetNameWidthBudgetDp(WIDGET_COLUMNS_2))
-        // Out-of-range modes budget the two-column (narrower) side.
-        assertEquals(27, widgetNameWidthBudgetDp(7))
+        // Out-of-range modes budget the default (one-column, wider) side.
+        assertEquals(66, widgetNameWidthBudgetDp(7))
     }
 
     @Test
@@ -342,17 +643,19 @@ class WidgetContentTest {
         assertEquals(3, mid.lines)
         assertEquals(27, widgetCellRowHeightDp(mid.lines, mid.fontSp, 1f))
         // End to end: a single 27dp wrapped row keeps the FULL layout at
-        // the 64dp tight case (63dp ≤ 64dp) and holds the row floor at
-        // the 40dp floor (one row renders, priced at 63dp).
+        // the 64dp tight case (63dp ≤ 64dp) and holds the top-visible
+        // parts at the 40dp floor (one row renders, priced at 53dp — the
+        // bottom clips, the hero + row stay visible).
         val wrapped = listOf(27)
-        val short = widgetVerticalLayout(wrapped, false, WIDGET_HOST_BUDGET_SHORT_DP)
+        val short = widgetVerticalLayout(wrapped, WIDGET_HOST_BUDGET_SHORT_DP)
         assertEquals(1, short.gridRows)
         assertTrue(short.showFreshness)
         assertEquals(63, short.allocatedHeightDp)
-        val floor = widgetVerticalLayout(wrapped, false, WIDGET_CELL_FLOOR_DP)
+        val floor = widgetVerticalLayout(wrapped, WIDGET_CELL_FLOOR_DP)
         assertEquals(1, floor.gridRows)
         assertFalse(floor.showFreshness)
-        assertEquals(63, floor.allocatedHeightDp)
+        assertEquals(53, floor.allocatedHeightDp) // 18 hero + 27 wrapped row + 8 padding
+        assertTrue(TOP_VISIBLE_PARTS_DP <= WIDGET_CELL_FLOOR_DP)
     }
 
     @Test
@@ -458,370 +761,105 @@ class WidgetContentTest {
         assertEquals(3, rows.size)
         val rowHeights = widgetRowHeightsDp(rows, columns, 1f, modelMeasure)
         assertEquals(listOf(18, 12, 18), rowHeights)
-        assertEquals(0, widgetOverflow(live, columns)) // all six fit the 6-cell budget
         // 89dp-class 1×1: the full layout (84dp — the two wrapped rows
-        // price 18dp each instead of 12dp) fits: all six listed, no
-        // overflow line, freshness kept.
-        val layout = widgetVerticalLayout(rowHeights, widgetOverflow(live, columns) > 0, WIDGET_HOST_BUDGET_DEFAULT_DP)
+        // price 18dp each instead of 12dp) fits: all six listed,
+        // freshness kept.
+        val layout = widgetVerticalLayout(rowHeights, WIDGET_HOST_BUDGET_DEFAULT_DP)
         assertEquals(3, layout.gridRows)
         assertTrue(layout.showFreshness)
         assertEquals(84, layout.allocatedHeightDp)
         assertEquals(0, live.size - rows.take(layout.gridRows).sumOf { it.size })
         // Every stretched (2-row) allocation (80..158dp): all six still
-        // list as three rows with no overflow line — the 80dp edge keeps
-        // the 74dp compact (freshness drops, the rows stay).
+        // list as three rows (the 80dp edge keeps the 74dp compact —
+        // freshness drops, the rows stay).
         for (pitch in 40..79) {
             val budget = 2 * pitch
-            val l = widgetVerticalLayout(rowHeights, false, budget)
+            val l = widgetVerticalLayout(rowHeights, budget)
             assertEquals("$budget dp: all six list as 3 rows", 3, l.gridRows)
             assertEquals(0, live.size - rows.take(l.gridRows).sumOf { it.size })
         }
-        // 1×1 at the 40dp floor: the row floor holds — one row renders
-        // (the wrapped 18dp first row), "+4 more" carries the remainder.
-        val floor = widgetVerticalLayout(rowHeights, false, WIDGET_CELL_FLOOR_DP)
-        assertEquals(1, floor.gridRows)
-        assertEquals(4, live.size - rows.take(floor.gridRows).sumOf { it.size })
+        // 1×1 at the 40dp floor: all three rows render (no row-drop, no
+        // "+4 more") — the 62dp compact shape exceeds the 40dp
+        // allocation by 22dp, the launcher clips the bottom, and the
+        // hero + the first (wrapped, 18dp) row stay visible (34dp of
+        // non-optional parts fit the floor).
+        val floor = widgetVerticalLayout(rowHeights, WIDGET_CELL_FLOOR_DP)
+        assertEquals(3, floor.gridRows)
+        assertEquals(0, live.size - rows.take(floor.gridRows).sumOf { it.size })
         // 1 column, 1×1 (89dp-class): the live names all fit one line at
-        // the 10 sp base (12dp rows) — three listed + a "+3 more".
+        // the 10 sp base (12dp rows) — the full list is SIX rows (no
+        // "+3 more"): the 98dp compact shape exceeds the 89dp default
+        // budget by 9dp — all six render, the bottom clips.
         val oneColHeights = widgetRowHeightsDp(widgetGridRows(live, WIDGET_COLUMNS_1), WIDGET_COLUMNS_1, 1f, modelMeasure)
-        assertEquals(listOf(12, 12, 12), oneColHeights)
-        assertEquals(3, widgetOverflow(live, WIDGET_COLUMNS_1))
-        val oneCol = widgetVerticalLayout(oneColHeights, true, WIDGET_HOST_BUDGET_DEFAULT_DP)
-        assertEquals(3, oneCol.gridRows)
-        assertTrue(oneCol.showFreshness)
-        assertEquals(widgetLayoutHeightDp(uniformRows(3), true, true), oneCol.allocatedHeightDp) // 82dp
+        assertEquals(List(6) { 12 }, oneColHeights)
+        val oneCol = widgetVerticalLayout(oneColHeights, WIDGET_HOST_BUDGET_DEFAULT_DP)
+        assertEquals(6, oneCol.gridRows)
+        assertFalse(oneCol.showFreshness) // 108dp full > 89dp
+        assertEquals(98, oneCol.allocatedHeightDp) // 26 + 72
+        assertEquals(0, live.size - widgetGridRows(live, WIDGET_COLUMNS_1).take(oneCol.gridRows).sumOf { it.size })
         // The same inventory at the 1.3× font scale: the rendered size
         // carries the scale (7.8dp for the 6 sp floor — 5 chars per line
         // at the 27dp budget; 5.46dp for the 7 sp dev200/dev400 — 4), so
         // the 9-10 char names wrap to two lines at 6 sp (24dp rows —
         // 1.5 × 2 × 6 × 1.3 = 23.4 → 24, not the scale-blind 18dp) and
         // the 6-char dev200/dev400 wrap at their 7 sp model fit (28dp —
-        // 1.5 × 2 × 7 × 1.3 = 27.3 → 28): the 89dp default host drops
-        // one row into the "+N more" count (88dp = 18 + 24 + 28 + 10 + 8)
-        // instead of clipping the line boxes.
+        // 1.5 × 2 × 7 × 1.3 = 27.3 → 28). The 89dp default host's full
+        // layout (112dp) no longer fits and neither does the compact
+        // (102dp) — all three rows still render; the launcher clips the
+        // 13dp bottom excess (the hero + the first rows stay visible).
         val scaleHeights = widgetRowHeightsDp(rows, columns, 1.3f, fontScale13Measure)
         assertEquals(listOf(24, 28, 24), scaleHeights)
-        val scaleLayout = widgetVerticalLayout(scaleHeights, widgetOverflow(live, columns) > 0, WIDGET_HOST_BUDGET_DEFAULT_DP)
-        assertEquals(2, scaleLayout.gridRows)
+        val scaleLayout = widgetVerticalLayout(scaleHeights, WIDGET_HOST_BUDGET_DEFAULT_DP)
+        assertEquals(3, scaleLayout.gridRows)
         assertFalse(scaleLayout.showFreshness)
-        assertEquals(88, scaleLayout.allocatedHeightDp)
-        assertEquals(2, live.size - rows.take(scaleLayout.gridRows).sumOf { it.size })
+        assertEquals(102, scaleLayout.allocatedHeightDp)
+        assertTrue(scaleLayout.allocatedHeightDp > WIDGET_HOST_BUDGET_DEFAULT_DP) // the clip
     }
 
     @Test
-    fun defaultBudgetAlwaysKeepsTheFullLayout() {
-        // 89 dp default (the tightest historically measured cell): the full
-        // worst case (82 dp) fits every shape, so the historical render —
-        // freshness line kept, no dropped rows — is unchanged on the Pixel
-        // 7 Pro (≈116 dp cells), the A52 and every unknown host.
-        for (rows in 0..3) {
-            for (overflow in listOf(false, true)) {
-                val layout = widgetVerticalLayout(uniformRows(rows), overflow, WIDGET_HOST_BUDGET_DEFAULT_DP)
-                assertEquals(rows, layout.gridRows)
-                assertTrue(layout.showFreshness)
-                assertEquals(widgetLayoutHeightDp(uniformRows(rows), true, overflow), layout.allocatedHeightDp)
-            }
+    fun defaultBudgetKeepsTheFullLayoutForCommonInventories() {
+        // 89 dp default (the tightest historically measured cell): the
+        // full layout fits up to 4 uniform rows (84dp) — the common
+        // home-lab inventory (≤4 rows in 2 columns, ≤4 servers in 1
+        // column) keeps the historical render on the Pixel 7 Pro
+        // (≈116 dp cells), the A52 and every unknown host. Past that the
+        // rows are never dropped — the compact layout renders them all
+        // (5 rows: the 86dp compact fits; 6 rows: the 98dp compact clips
+        // the 9dp bottom excess).
+        for (rows in 0..4) {
+            val layout = widgetVerticalLayout(uniformRows(rows), WIDGET_HOST_BUDGET_DEFAULT_DP)
+            assertEquals(rows, layout.gridRows)
+            assertTrue(layout.showFreshness)
+            assertEquals(fullUniformDp(rows), layout.allocatedHeightDp)
         }
+        val five = widgetVerticalLayout(uniformRows(5), WIDGET_HOST_BUDGET_DEFAULT_DP)
+        assertEquals(5, five.gridRows)
+        assertFalse(five.showFreshness)
+        assertEquals(86, five.allocatedHeightDp)
+        val six = widgetVerticalLayout(uniformRows(6), WIDGET_HOST_BUDGET_DEFAULT_DP)
+        assertEquals(6, six.gridRows)
+        assertEquals(98, six.allocatedHeightDp)
+        assertTrue(six.allocatedHeightDp > WIDGET_HOST_BUDGET_DEFAULT_DP) // the clip
     }
 
     @Test
     fun shortBudgetKeepsTheFreshnessLineOnlyWhenTheFullLayoutFits() {
-        // 64 dp tight case: 1 row full (48 dp, 58 with overflow) fits —
-        // small widgets keep the freshness line on the short host too.
-        val one = widgetVerticalLayout(uniformRows(1), false, WIDGET_HOST_BUDGET_SHORT_DP)
+        // 64 dp tight case: 1 row full (48 dp) and 2 rows full (60 dp)
+        // fit — small widgets keep the freshness line on the short host
+        // too. 3 rows: full 72 dp > 64 → compact 62 dp (the secondary
+        // line drops, the rows stay).
+        val one = widgetVerticalLayout(uniformRows(1), WIDGET_HOST_BUDGET_SHORT_DP)
         assertTrue(one.showFreshness)
         assertEquals(1, one.gridRows)
         assertEquals(48, one.allocatedHeightDp)
-        val oneMore = widgetVerticalLayout(uniformRows(1), true, WIDGET_HOST_BUDGET_SHORT_DP)
-        assertTrue(oneMore.showFreshness)
-        assertEquals(58, oneMore.allocatedHeightDp)
-        // 2 rows full = 60 dp ≤ 64 → the full layout (freshness kept) is
-        // kept even at the 64 dp tight row.
-        val two = widgetVerticalLayout(uniformRows(2), false, WIDGET_HOST_BUDGET_SHORT_DP)
+        val two = widgetVerticalLayout(uniformRows(2), WIDGET_HOST_BUDGET_SHORT_DP)
         assertTrue(two.showFreshness)
         assertEquals(2, two.gridRows)
         assertEquals(60, two.allocatedHeightDp)
-        // 2 rows + overflow full = 70 dp > 64 → compact: 60 dp (the
-        // secondary line drops, the rows stay).
-        val twoMore = widgetVerticalLayout(uniformRows(2), true, WIDGET_HOST_BUDGET_SHORT_DP)
-        assertFalse(twoMore.showFreshness)
-        assertEquals(2, twoMore.gridRows)
-        assertEquals(60, twoMore.allocatedHeightDp)
-    }
-
-    @Test
-    fun shortBudgetDropsGridRowsIntoTheOverflowCount() {
-        // 3 rows + overflow: full 82 dp > 64 and compact 72 dp > 64 → 2
-        // rows, no freshness, 60 dp. The dropped servers join the "+N
-        // more" count at render time (hidden = items - shown cells), so no
-        // server is silently lost.
-        val layout = widgetVerticalLayout(uniformRows(3), true, WIDGET_HOST_BUDGET_SHORT_DP)
-        assertEquals(2, layout.gridRows)
-        assertFalse(layout.showFreshness)
-        assertEquals(60, layout.allocatedHeightDp)
-        // 3 rows WITHOUT overflow: compact 62 dp fits → the rows are kept
-        // and only the secondary freshness line drops.
-        val noOverflow = widgetVerticalLayout(uniformRows(3), false, WIDGET_HOST_BUDGET_SHORT_DP)
-        assertEquals(3, noOverflow.gridRows)
-        assertFalse(noOverflow.showFreshness)
-        assertEquals(62, noOverflow.allocatedHeightDp)
-    }
-
-    @Test
-    fun rowDropPricesTheGuaranteedOverflowLine() {
-        // Dropping rows makes the render show the "+N more" line from the
-        // POST-fit count even when the pre-fit overflow flag was false (6
-        // servers, 2 columns: 3 rows fill the 6-cell budget → no pre-fit
-        // overflow) — the decision must price that line.
-        val layout = widgetVerticalLayout(uniformRows(3), false, 50)
-        assertEquals(1, layout.gridRows)
-        assertFalse(layout.showFreshness)
-        // The guaranteed overflow line is priced into the returned height:
-        // 48 dp = hero + 1 row + overflow line + padding, not the 50 dp
-        // unpriced shape (whose render would add a 10dp line the decision
-        // never priced, clipping the allocation).
-        assertEquals(widgetLayoutHeightDp(uniformRows(1), false, true), layout.allocatedHeightDp)
-        // Same invariant at a 56 dp allocation (short-row host):
-        // 1 row + overflow line = 48 dp ≤ 56.
-        val taller = widgetVerticalLayout(uniformRows(3), false, 56)
-        assertEquals(1, taller.gridRows)
-        assertFalse(taller.showFreshness)
-        assertEquals(48, taller.allocatedHeightDp)
-    }
-
-    @Test
-    fun shortBudgetLayoutNeverExceedsTheBudget() {
-        // Every shape at the 64 dp tight case fits the budget.
-        for (rows in 0..3) {
-            for (overflow in listOf(false, true)) {
-                val layout = widgetVerticalLayout(uniformRows(rows), overflow, WIDGET_HOST_BUDGET_SHORT_DP)
-                assertTrue(
-                    "$rows rows/$overflow overflow exceeds the budget",
-                    layout.allocatedHeightDp <= WIDGET_HOST_BUDGET_SHORT_DP,
-                )
-            }
-        }
-        // A degenerate 36 dp budget (below any real row pitch — the AOSP-
-        // safe 40dp floor) degrades to the hero-only render, never above
-        // the budget.
-        val tiny = widgetVerticalLayout(uniformRows(3), true, 36)
-        assertEquals(0, tiny.gridRows)
-        assertEquals(36, tiny.allocatedHeightDp)
-    }
-
-    @Test
-    fun budgetIsTheHostReportedAllocationWithTheDefaultFallback() {
-        // A reported allocation (the host's allocated height in dp) is the
-        // budget, whatever it is — the fit rules then decide the layout.
-        assertEquals(84, widgetBudgetDp(84))
-        assertEquals(64, widgetBudgetDp(64))
-        assertEquals(116, widgetBudgetDp(116))
-        // No allocation (the host didn't report one — pre-API 31, or a
-        // host that never pushes OPTION_APPWIDGET_SIZES) → the 89dp
-        // default, which always keeps the full layout (82dp worst case).
-        assertEquals(WIDGET_HOST_BUDGET_DEFAULT_DP, widgetBudgetDp(null))
-    }
-
-    @Test
-    fun subFloorAllocationsAreImplausibleAndFallBackToTheDefault() {
-        // The launcher cannot allocate a widget below its declared 40 dp
-        // height floor (minHeight/minResizeHeight in polex_widget_info.xml),
-        // so any read below the floor is implausible — a corrupted or
-        // misinterpreted report — and gets the 89 dp default budget
-        // instead of a degenerate fit. The degenerate non-positive reads
-        // are sub-floor too and fall back the same way.
-        assertEquals(WIDGET_HOST_BUDGET_DEFAULT_DP, widgetBudgetDp(WIDGET_CELL_FLOOR_DP - 1))
-        assertEquals(WIDGET_HOST_BUDGET_DEFAULT_DP, widgetBudgetDp(34))
-        assertEquals(WIDGET_HOST_BUDGET_DEFAULT_DP, widgetBudgetDp(0))
-        assertEquals(WIDGET_HOST_BUDGET_DEFAULT_DP, widgetBudgetDp(-12))
-        // The floor itself is LEGAL — a host that reports the widget's
-        // declared minimum as its candidate allocation is at the floor,
-        // not below it: the read is trusted, and the fit rules' row floor
-        // keeps at least one server row rendering at it.
-        assertEquals(WIDGET_CELL_FLOOR_DP, widgetBudgetDp(WIDGET_CELL_FLOOR_DP))
-        // Every legal allocation at/above the floor passes through as the
-        // budget, unchanged.
-        for (dp in WIDGET_CELL_FLOOR_DP..160) assertEquals("$dp dp", dp, widgetBudgetDp(dp))
-    }
-
-    @Test
-    fun s26CollapseAllocationPinsTheRegression() {
-        // The S26 Ultra report (the PR #15 build): the placed 1-row widget
-        // rendered only the hero row ("6/6 UP") + "+6 more" — ZERO server
-        // rows, with six servers live. Its One UI launcher reports a
-        // sub-48 dp allocation for the 1-row placement — the minimal one
-        // is the 40 dp declared floor itself (a launcher can't allocate
-        // below the widget's declared minimum, so the smallest report it
-        // can push is 40 dp): the pre-fix fit at ANY allocation below the
-        // 48 dp row-floor render dropped all three grid rows to the 36 dp
-        // hero-only shape, and the render showed the entire list as
-        // "+6 more".
-        val servers = (1..6).map { srv(it) }
-        val rows = widgetGridRows(servers, WIDGET_COLUMNS_2)
-        val hidden = widgetOverflow(servers, WIDGET_COLUMNS_2)
-        assertEquals(3, rows.size)
-        assertEquals(0, hidden)
-        // At the minimal collapsing allocation (40 dp — legal, at the
-        // declared floor, so the guard keeps it): the row floor holds —
-        // one row of two servers renders, and "+4 more" carries only the
-        // remainder beyond what fits, never the entire list.
-        val layout = widgetVerticalLayout(uniformRows(rows.size), hidden > 0, widgetBudgetDp(40))
-        assertEquals(1, layout.gridRows)
-        assertFalse(layout.showFreshness)
-        // The pinned row-floor shape: 18 + 12 + 10 + 8 = 48 dp (hero + one
-        // row + the guaranteed overflow line + padding; the 38 dp
-        // non-optional parts fit the 40 dp floor, the line prices 48 dp).
-        assertEquals(widgetLayoutHeightDp(uniformRows(1), false, true), layout.allocatedHeightDp)
-        val shown = rows.take(layout.gridRows).sumOf { it.size }
-        assertEquals(2, shown)
-        assertEquals(4, servers.size - shown) // "+4 more", not "+6 more"
-        // Every allocation the S26 plausibly reports — 40..47 dp, all
-        // below the 48 dp row-floor render — keeps the row floor: one row
-        // never zero. (A sub-floor read, e.g. 39 dp, is implausible: the
-        // guard rejects it to the 89 dp default, where the full layout —
-        // all three rows — renders.)
-        for (budget in 40..47) {
-            val l = widgetVerticalLayout(uniformRows(rows.size), hidden > 0, widgetBudgetDp(budget))
-            assertEquals("$budget dp must keep one row", 1, l.gridRows)
-            assertTrue("$budget dp: the overflow carries the remainder", servers.size - rows.take(l.gridRows).sumOf { it.size } < servers.size)
-        }
-        assertEquals(WIDGET_HOST_BUDGET_DEFAULT_DP, widgetBudgetDp(39))
-        assertEquals(3, widgetVerticalLayout(uniformRows(rows.size), hidden > 0, widgetBudgetDp(39)).gridRows)
-    }
-
-    @Test
-    fun rowFloorHoldsAtEveryLegalAllocation() {
-        // The offer matrix can produce exactly these allocations: a 1-row
-        // cell of 40..80dp (the declared height range) or a 2-row cell of
-        // 2×pitch on a short-row launcher (pitch 40..79dp → 80..158dp).
-        // At EVERY allocation from the 40dp declared floor up, a non-empty
-        // grid renders at least one server row; and at every allocation ≥
-        // the 48dp row-floor shape the render fits the allocation.
-        val budgets = (40..80).toSet() + (40..79).map { 2 * it }.toSet()
-        for (budget in budgets) {
-            for (rows in 1..3) {
-                for (overflow in listOf(false, true)) {
-                    val layout = widgetVerticalLayout(uniformRows(rows), overflow, budget)
-                    assertTrue(
-                        "$budget dp / $rows rows / overflow=$overflow: the row floor renders ≥1 server row",
-                        layout.gridRows >= 1,
-                    )
-                    if (budget >= 48) {
-                        assertTrue(
-                            "$budget dp: the ${layout.allocatedHeightDp}dp render exceeds the allocation",
-                            layout.allocatedHeightDp <= budget,
-                        )
-                    } else {
-                        // 40..47dp — the pinned row floor: hero + one row +
-                        // padding (38 dp, the arithmetic's non-optional
-                        // parts) always fits; a row drop prices the
-                        // guaranteed overflow line into the 48 dp shape,
-                        // at most 8 dp past the allocation (the line's
-                        // height). The one shape that needs no drop — 1 row
-                        // without overflow — stays at the 38 dp compact.
-                        assertEquals(1, layout.gridRows)
-                        val expected = if (rows == 1 && !overflow)
-                            widgetLayoutHeightDp(uniformRows(1), false, false)
-                        else
-                            widgetLayoutHeightDp(uniformRows(1), false, true)
-                        assertEquals("$budget dp", expected, layout.allocatedHeightDp)
-                    }
-                }
-            }
-        }
-        // The empty grid (no servers — the "no data" render) keeps fitting
-        // every allocation.
-        for (budget in 40..80) {
-            for (overflow in listOf(false, true)) {
-                val layout = widgetVerticalLayout(uniformRows(0), overflow, budget)
-                assertEquals(0, layout.gridRows)
-                assertTrue("$budget dp: empty render exceeds the allocation", layout.allocatedHeightDp <= budget)
-            }
-        }
-    }
-
-    @Test
-    fun sixServersTwoColumnsFitThreeRowsWithNoOverflow() {
-        // Six servers, the default 2-column mode: 3 rows of two cells —
-        // all six listed, the overflow count zero, so NO "+N more" line —
-        // in the 89dp-class 1×1 cell and in every stretched (2-row) cell.
-        val servers = (1..6).map { srv(it) }
-        val rows = widgetGridRows(servers, WIDGET_COLUMNS_2)
-        assertEquals(3, rows.size)
-        assertEquals(6, rows.sumOf { it.size })
-        assertEquals(0, widgetOverflow(servers, WIDGET_COLUMNS_2))
-        // 89 dp-class 1×1 (A52; the Pixel measures ≈116 dp — the same
-        // default-budget class): the full layout — 72 dp, freshness line
-        // kept — holds, and all three rows render.
-        for (budget in intArrayOf(89, 116)) {
-            val layout = widgetVerticalLayout(uniformRows(rows.size), widgetOverflow(servers, WIDGET_COLUMNS_2) > 0, budget)
-            assertEquals("$budget dp: all six must fit as 3 rows", 3, layout.gridRows)
-            assertTrue("$budget dp: the full layout keeps the freshness line", layout.showFreshness)
-            assertEquals(widgetLayoutHeightDp(uniformRows(3), true, false), layout.allocatedHeightDp)
-            // No servers hidden → no "+N more" line in the render.
-            assertEquals(0, servers.size - rows.take(layout.gridRows).sumOf { it.size })
-        }
-        // Every stretched (2-row) allocation — 2×pitch, pitch 40..79dp →
-        // 80..158dp, short-row launchers: all six still fit as 3 rows
-        // with no overflow line (the 80-81dp edge drops only the
-        // secondary freshness line: the 62 dp compact worst case).
-        for (pitch in 40..79) {
-            val budget = 2 * pitch
-            val layout = widgetVerticalLayout(uniformRows(rows.size), widgetOverflow(servers, WIDGET_COLUMNS_2) > 0, budget)
-            assertEquals("stretched ${budget}dp: all six must fit as 3 rows", 3, layout.gridRows)
-            assertEquals(
-                "stretched ${budget}dp: no servers hidden, no overflow line",
-                0, servers.size - rows.take(layout.gridRows).sumOf { it.size },
-            )
-            assertTrue("stretched ${budget}dp: the render fits", layout.allocatedHeightDp <= budget)
-            if (budget >= 82) assertTrue("stretched ${budget}dp: full layout kept", layout.showFreshness)
-        }
-    }
-
-    @Test
-    fun sixServersOneColumnAt1x1ListsThreePlusThreeMore() {
-        // Six servers, 1-column mode, 1×1 (89dp-class): the per-mode budget
-        // is 3 rows (one server each) → three servers listed + a "+3
-        // more" remainder — the pinned full-worst-case 82 dp render fits
-        // the 89 dp budget with the freshness line kept.
-        val servers = (1..6).map { srv(it) }
-        val rows = widgetGridRows(servers, WIDGET_COLUMNS_1)
-        assertEquals(3, rows.size)
-        assertEquals(listOf(1, 2, 3), rows.map { it.single().id })
-        assertEquals(3, widgetOverflow(servers, WIDGET_COLUMNS_1)) // "+3 more"
-        val layout = widgetVerticalLayout(uniformRows(rows.size), widgetOverflow(servers, WIDGET_COLUMNS_1) > 0, WIDGET_HOST_BUDGET_DEFAULT_DP)
-        assertEquals(3, layout.gridRows)
-        assertTrue(layout.showFreshness)
-        assertEquals(widgetLayoutHeightDp(uniformRows(3), true, true), layout.allocatedHeightDp)
-        // The remainder beyond what fits — exactly three, the rest of the
-        // list — never the entire list.
-        assertEquals(3, servers.size - rows.take(layout.gridRows).sumOf { it.size })
-    }
-
-    @Test
-    fun twoRowCellAllocationsKeepTheFullLayout() {
-        // A 2-row offer (short-row launchers only) allocates 2×pitch ≥
-        // 2×40dp = 80dp (the 40dp minResize floor). At ≥82dp the full
-        // worst case (82dp) fits, so the full layout — freshness line
-        // kept, no dropped rows — is rendered at every 2-row allocation;
-        // at the 80-81dp edge only the shapes that don't fit drop to the
-        // 72dp compact worst case. It always fits.
-        for (pitch in 40..79) {
-            val budget = 2 * pitch
-            for (rows in 0..3) {
-                for (overflow in listOf(false, true)) {
-                    val layout = widgetVerticalLayout(uniformRows(rows), overflow, budget)
-                    assertTrue(
-                        "2-row ${budget}dp allocation: ${layout.allocatedHeightDp}dp render exceeds it",
-                        layout.allocatedHeightDp <= budget,
-                    )
-                    if (budget >= 82) {
-                        assertEquals("$budget dp: full layout must be kept", rows, layout.gridRows)
-                        assertTrue("$budget dp: full layout must keep the freshness line", layout.showFreshness)
-                    }
-                }
-            }
-        }
+        val three = widgetVerticalLayout(uniformRows(3), WIDGET_HOST_BUDGET_SHORT_DP)
+        assertFalse(three.showFreshness)
+        assertEquals(3, three.gridRows)
+        assertEquals(62, three.allocatedHeightDp)
     }
 
     // --- server selection ---
@@ -859,13 +897,15 @@ class WidgetContentTest {
     }
 
     @Test
-    fun selectionAndBudgetCompose() {
-        // Selection first (what to show), budget second (what fits): 7 of 9
-        // selected, two-column budget 6 → 6 rendered, "+1 more".
+    fun selectionAndFullListCompose() {
+        // Selection first (what to show), full list second (everything
+        // shown renders): 7 of 9 selected → 2-column grid of 4 rows (the
+        // last a single cell), all seven listed — no truncation.
         val live = (1..9).map { srv(it) }
         val selected = (1..7).toSet()
         val rows = widgetGridRows(resolveWidgetServers(live, selected), WIDGET_COLUMNS_2)
-        assertEquals(6, rows.sumOf { it.size })
-        assertEquals(1, widgetOverflow(resolveWidgetServers(live, selected), WIDGET_COLUMNS_2))
+        assertEquals(4, rows.size)
+        assertEquals(7, rows.sumOf { it.size })
+        assertEquals(1, rows.last().size)
     }
 }

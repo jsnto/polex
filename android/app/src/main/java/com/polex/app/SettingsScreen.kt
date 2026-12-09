@@ -540,8 +540,8 @@ fun BackendScreen(onBack: () -> Unit) {
 }
 
 /**
- * Widget display settings: the grid's column mode (1 or 2, default 2 —
- * the original look) and which servers the widget shows (a multi-select
+ * Widget display settings: the grid's column mode (1 or 2, default 1 —
+ * one row per server) and which servers the widget shows (a multi-select
  * over the live server list, default all). A change persists to [Prefs]
  * and re-renders the widget immediately: a fresh status fetch when the
  * backend answers (so the new selection renders on fresh data, like the

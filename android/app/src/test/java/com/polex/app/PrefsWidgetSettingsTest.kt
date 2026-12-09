@@ -14,8 +14,8 @@ import org.robolectric.annotation.Config
 /**
  * The widget display settings' persistence contract (Prefs.kt):
  *
- *  - column mode: defaults to 2 (the original look), round-trips 1, and a
- *    corrupted raw value reads back as the 2-column default (the getter
+ *  - column mode: defaults to 1 (one row per server), round-trips 2, and
+ *    a corrupted raw value reads back as the 1-column default (the getter
  *    normalizes, so the widget never sees an unknown mode);
  *  - server selection: `null` (unset) = "show all" — distinct from a
  *    stored EMPTY set ("show nothing", a deliberate choice); non-empty
@@ -29,8 +29,8 @@ class PrefsWidgetSettingsTest {
         Robolectric.buildActivity(Activity::class.java).setup().get().baseContext
 
     @Test
-    fun columnModeDefaultsToTwoColumns() {
-        assertEquals(WIDGET_COLUMNS_2, Prefs.widgetColumns(context()))
+    fun columnModeDefaultsToOneColumn() {
+        assertEquals(WIDGET_COLUMNS_1, Prefs.widgetColumns(context()))
     }
 
     @Test
@@ -46,12 +46,12 @@ class PrefsWidgetSettingsTest {
     fun outOfRangeColumnModeReadsBackAsTheDefault() {
         // The setter normalizes too; write the raw key to simulate a
         // corrupted stored value and confirm the getter still returns a
-        // supported mode.
+        // supported mode (the 1-column default).
         val ctx = context()
-        Prefs.setWidgetColumns(ctx, WIDGET_COLUMNS_1)
+        Prefs.setWidgetColumns(ctx, WIDGET_COLUMNS_2)
         ctx.getSharedPreferences("polex", Context.MODE_PRIVATE)
             .edit().putInt("widgetColumns", 9).apply()
-        assertEquals(WIDGET_COLUMNS_2, Prefs.widgetColumns(ctx))
+        assertEquals(WIDGET_COLUMNS_1, Prefs.widgetColumns(ctx))
     }
 
     @Test

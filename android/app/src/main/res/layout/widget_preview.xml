@@ -1,10 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Static preview of the widget (1x1; the launcher stretches the same
      layout for the 2x1 offer): colored N/M UP hero + freshness line, then
-     a two-column dot + name grid (offline cell styled red). The two grid
-     cells are equal weighted halves, matching the Glance content layout
-     (ServerWidget) so the preview reflows the same way when stretched
-     across the wider 2x1 cell.
+     a one-column dot + name grid — one row per server (the default look;
+     the widget shows ALL servers, no "+N more" truncation), offline cell
+     styled red. Each grid row is a single full-width cell, matching the
+     default Glance content layout (ServerWidget) so the preview shows
+     what a freshly added instance renders.
 
      Type sizes run slightly SMALLER than the live widget (14/9/7/7/9 sp
      here vs 16/10/8/8/10 sp there, 4dp vs 6/4dp padding): the launcher's
@@ -60,61 +61,55 @@
         android:textColor="#9CA3AF"
         android:textSize="7sp" />
 
-    <!-- grid row: two equal weighted halves (RemoteViews-safe elements
-         only — a plain android.view.View is refused by the launcher's
-         preview renderer, "Class not allowed to be inflated"). -->
+    <!-- grid row 1: one full-width cell (the default one-column look —
+         one row per server). RemoteViews-safe elements only — a plain
+         android.view.View is refused by the launcher's preview renderer,
+         "Class not allowed to be inflated". -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:orientation="horizontal"
         android:gravity="center_vertical">
 
-        <LinearLayout
-            android:layout_width="0dp"
+        <TextView
+            android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:orientation="horizontal"
-            android:gravity="center_vertical">
+            android:text="●"
+            android:textColor="#4CAF50"
+            android:textSize="7sp" />
 
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="●"
-                android:textColor="#4CAF50"
-                android:textSize="7sp" />
-
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginStart="2dp"
-                android:text="NAS"
-                android:textColor="#F9FAFB"
-                android:textSize="9sp"
-                android:maxLines="1" />
-        </LinearLayout>
-
-        <LinearLayout
-            android:layout_width="0dp"
+        <TextView
+            android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:orientation="horizontal"
-            android:gravity="center_vertical">
+            android:layout_marginStart="2dp"
+            android:text="NAS"
+            android:textColor="#F9FAFB"
+            android:textSize="9sp"
+            android:maxLines="1" />
+    </LinearLayout>
 
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="●"
-                android:textColor="#F44336"
-                android:textSize="7sp" />
+    <!-- grid row 2: the next server, one row (offline — red dot + red
+         name). The grid lists every server; this preview shows two. -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:gravity="center_vertical">
 
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginStart="2dp"
-                android:text="Work"
-                android:textColor="#F44336"
-                android:textSize="9sp"
-                android:maxLines="1" />
-        </LinearLayout>
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="●"
+            android:textColor="#F44336"
+            android:textSize="7sp" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="2dp"
+            android:text="Work"
+            android:textColor="#F44336"
+            android:textSize="9sp"
+            android:maxLines="1" />
     </LinearLayout>
 </LinearLayout>

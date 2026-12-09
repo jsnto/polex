@@ -69,10 +69,12 @@ import kotlin.math.roundToInt
  *    framework jar, so the whitelist contract is asserted on the inflated
  *    tree; on-device 1×1 rendering was verified on the Pixel 7 Pro during
  *    the change's authoring.)
- *  - [gridCellsAreEqualWeightedHalvesAndHeroSurvives] — the two grid cells
- *    are equal weighted halves (weight 1, 0dp width), so the same layout
- *    reflows across the wider 2×1 offer instead of anchoring a fixed-width
- *    cell — the structure the Glance content layout (ServerWidget) uses.
+ *  - [gridRowsAreOneColumnCellsAndHeroSurvives] — the two grid rows are
+ *    one full-width cell each (dot + name — the default one-column look,
+ *    one row per server: the old two weighted halves per row are gone,
+ *    as is the "+N more" truncation the preview used to imply), so the
+ *    preview shows what a freshly added instance renders — the structure
+ *    the Glance content layout (ServerWidget) uses by default.
  *  - [offerRangesPerLauncherClassMatchTheDocumentedMatrix] — the offer
  *    RANGES the metadata actually produces, computed with the launcher's
  *    grid math (column range from ceil(minWidth/pitch) and the 1.5×-pitch
@@ -281,16 +283,25 @@ class WidgetPreviewOfferTest {
     }
 
     @Test
-    fun gridCellsAreEqualWeightedHalvesAndHeroSurvives() {
+    fun gridRowsAreOneColumnCellsAndHeroSurvives() {
         val root = LayoutInflater.from(context()).inflate(R.layout.widget_preview, null) as LinearLayout
-        // Root children: hero row (0), freshness line (1), grid row (2).
-        val gridRow = root.getChildAt(2) as LinearLayout
-        assertEquals("grid row must have exactly two cells", 2, gridRow.childCount)
-        for (i in 0 until 2) {
-            val lp = gridRow.getChildAt(i).layoutParams as LinearLayout.LayoutParams
-            assertEquals("cell $i must be a weighted half (weight 1)", 1f, lp.weight, 0.001f)
-            assertEquals("cell $i must use the weight (0dp width)", 0, lp.width)
+        // Root children: hero row (0), freshness line (1), grid rows (2..).
+        // The default look is ONE column — one row per server — so the
+        // preview carries two single-cell grid rows (NAS online, Work
+        // offline), not the old two equal weighted halves per row.
+        assertEquals("preview must carry the hero, freshness and two grid rows", 4, root.childCount)
+        val names = mutableListOf<String>()
+        for (i in 2 until root.childCount) {
+            val row = root.getChildAt(i) as LinearLayout
+            // One full-width cell per row: dot glyph + name (one column —
+            // the default look; the two weighted halves are gone).
+            assertEquals("grid row $i must be a single cell (dot + name)", 2, row.childCount)
+            val dot = row.getChildAt(0) as TextView
+            val name = row.getChildAt(1) as TextView
+            assertEquals("●", dot.text.toString())
+            names.add(name.text.toString())
         }
+        assertEquals(listOf("NAS", "Work"), names)
         // The hero text ("1/2") survives as a real TextView in the tree.
         var hero = ""
         walk(root) { v -> if (v is TextView && v.text == "1/2") hero = v.text.toString() }
