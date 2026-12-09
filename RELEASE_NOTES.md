@@ -4,6 +4,24 @@ The public GitHub release for a tag is published from its entry below (the
 entry is the release body). The app's **Settings → Update** pane installs
 the newest release's `polex-release.apk` asset.
 
+## v1.8
+
+The home-screen widget now lists **ALL of your servers** — the `+N more`
+truncation line is gone: the grid renders the full list in both column
+layouts, and a launcher cell physically too short for the list clips the
+bottom of the render (the `N/M UP` hero and the earliest servers stay
+visible) instead of hiding servers behind a count. When a cell is too
+short for the full layout, the widget now drops only the secondary
+`updated HH:mm` freshness line — server rows are never dropped.
+
+The widget's **two-column display option now defaults to OFF**: a fresh
+install renders one column (one row per server); the two-column dot +
+name pairs stay one toggle away in Settings → Widget, and an existing
+explicit choice is kept as-is. The launcher-picker widget preview was
+repinned to the new default one-column look.
+
+Version 1.8 (versionCode 7).
+
 ## v1.7
 
 The **Settings → Update** pane now catches a signing-key conflict *before*
