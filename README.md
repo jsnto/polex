@@ -347,10 +347,11 @@ implausible — a launcher can't allocate a widget below its declared
 minimum — so it, like a missing report, falls back to the 89dp default:
 that budget holds the 2-column shape's full layout — the six-server
 live-inventory worst case, 84dp — unchanged; the default 1-column shape
-is taller (six servers = six rows: 108dp full / 98dp compact), so on
-89dp-class hosts it renders compact and the launcher clips the 9dp
-bottom excess at six uniform rows (the ≈116dp Pixel-class cell holds
-the 98dp render whole)). The grid rows are never dropped: the full list
+is taller (six servers = six rows: 108dp full / 98dp compact at
+uniform row heights), so on 89dp-class hosts it renders compact and
+the launcher clips the 9dp bottom excess at six uniform rows (a
+wrapped row brings the clip to five; the ≈116dp Pixel-class cell holds
+the 98dp uniform render whole)). The grid rows are never dropped: the full list
 renders at every legal allocation, and a host allocation physically
 too short for it is clipped at the bottom by the launcher (the 40dp
 declared height floor always keeps the hero and at least one server row

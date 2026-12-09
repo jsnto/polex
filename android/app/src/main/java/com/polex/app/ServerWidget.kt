@@ -297,10 +297,11 @@ class ServerWidget : GlanceAppWidget() {
      * options) get the 89 dp default budget, which holds the two-column
      * shape's full layout (the six-server live-inventory worst case,
      * 84 dp — 3 rows) but not the default one-column shape's (six
-     * servers = 6 rows: 108 dp full / 98 dp compact): one-column
-     * inventories past 4 rows render compact there, and from six rows
-     * the launcher clips the bottom excess (9 dp at six uniform rows)
-     * — as do sub-floor reads:
+     * servers = 6 rows: 108 dp full / 98 dp compact at uniform row
+     * heights): one-column inventories past 4 rows render compact
+     * there, and from six uniform rows the launcher clips the bottom
+     * excess (9 dp at six uniform rows; a wrapped 18 dp row brings the
+     * clip to five) — as do sub-floor reads:
      * [widgetBudgetDp] rejects any allocation below the widget's declared
      * 40 dp height floor as implausible. See WidgetContent.kt for the
      * budgets and the pinned arithmetic.

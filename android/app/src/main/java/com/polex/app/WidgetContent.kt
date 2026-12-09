@@ -363,12 +363,15 @@ fun widgetLayoutHeightDp(rowHeights: List<Int>, freshness: Boolean): Int =
  *    full-layout render, never a clip;
  *  - one column (the default; 6 rows for the six-server live inventory,
  *    108 dp full / 98 dp compact at uniform row heights): inventories
- *    past 4 rows render compact (the freshness line dropped), and from
- *    six rows the compact shape exceeds the budget — six rows clip their
- *    9 dp bottom excess: the launcher clips the bottom on the ≈89 dp
- *    physical cell (the hero and the earliest rows stay visible; the
- *    ≈116 dp Pixel-class cell holds the 98 dp render whole). A
- *    reporting host's ≥108 dp allocation keeps the full layout.
+ *    past 4 rows render compact (the freshness line dropped), and the
+ *    compact shape exceeds the budget from six uniform rows — six rows
+ *    clip their 9 dp bottom excess, a wrapped 18 dp row bringing the
+ *    clip one row earlier (five rows with one wrapped row already
+ *    exceed it): the launcher clips the bottom on the ≈89 dp physical
+ *    cell (the hero and the earliest rows stay visible; the ≈116 dp
+ *    Pixel-class cell holds the 98 dp uniform render whole). A
+ *    reporting host's ≥108 dp allocation keeps the uniform full layout
+ *    (wrapped rows price above it).
  */
 const val WIDGET_HOST_BUDGET_DEFAULT_DP = 89
 
@@ -397,10 +400,13 @@ fun widgetBudgetDp(allocatedHeightDp: Int?): Int =
  * tightest candidate. Rules:
  *
  *  1. the FULL layout (the secondary freshness line kept) when it fits
- *     the budget — at the 89 dp default budget that holds the two-column
- *     six-server worst case (84 dp) and one-column inventories up to
- *     4 rows; past 4 rows one-column inventories render compact there,
- *     clipping the bottom from six rows (98 dp);
+ *     the budget — at the 89 dp default budget, at the pinned uniform
+ *     12 dp row price, that holds the two-column six-server worst case
+ *     (84 dp) and one-column inventories up to 4 rows (a 4-row
+ *     inventory with one wrapped 18 dp row prices 90 dp and renders
+ *     compact); past 4 rows one-column inventories render compact
+ *     there, clipping the bottom from six uniform rows (98 dp; a
+ *     wrapped 18 dp row brings the clip to five rows — 92 dp);
  *  2. otherwise the COMPACT layout — the secondary freshness line is
  *     dropped; it is the secondary line (the hero verdict and the server
  *     grid carry the state), so dropping it loses the least.
