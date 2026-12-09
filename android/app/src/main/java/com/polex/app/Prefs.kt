@@ -61,7 +61,7 @@ object Prefs {
     // --- widget display settings (app-local; the widget reads them at
     //     render time, see WidgetContent.kt) ---
 
-    /** The widget server grid's column mode: 1 or 2 (default 2). */
+    /** The widget server grid's column mode: 1 or 2 (default 1). */
     fun widgetColumns(context: Context): Int =
         normalizeWidgetColumns(prefs(context).getInt(KEY_WIDGET_COLUMNS, WIDGET_COLUMNS_DEFAULT))
 

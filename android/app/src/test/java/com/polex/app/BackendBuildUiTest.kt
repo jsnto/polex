@@ -144,7 +144,7 @@ class BackendBuildUiTest {
         compose.onNodeWithText("Backend build").assertExists()
         // The app keeps its own semver beside the backend build.
         compose.onNodeWithText("App version").assertExists()
-        compose.onNodeWithText("1.7").assertExists()
+        compose.onNodeWithText("1.8").assertExists()
         // Contract 1 meets the required minimum: no warning.
         compose.onNodeWithText("Backend is on API contract", substring = true).assertDoesNotExist()
     }

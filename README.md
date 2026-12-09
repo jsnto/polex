@@ -41,7 +41,7 @@ Home-lab server status + Wake-on-LAN, from your phone.
   - settings screen to configure the backend URL and add/remove/reorder
     servers (name, IP, MAC, check port, and the check method — TCP or ping),
     plus the **widget display** (grid layout — 1 or 2 columns — and which
-    servers the widget shows; defaults: 2 columns, all servers). The server
+    servers the widget shows; defaults: 1 column, all servers). The server
     list supports **drag-and-drop reordering**; all changes are
     POSTed to the backend. The menu footer shows the **app version**
     (`BuildConfig.VERSION_NAME` — the app keeps its own semver; its release
@@ -55,11 +55,12 @@ Home-lab server status + Wake-on-LAN, from your phone.
     and a pre-stamp backend shows "unknown", neither a gap;
   - a **home screen widget** (Glance) — a compact 1×1 or 2×1 (2 wide,
     1 tall) tile: a colored
-    `N/M UP` + `updated HH:mm` hero over a dot + name server grid — two
-    columns (dot + name pairs, the default) or one column (one row per
-    server) per the **Widget** settings, which also choose which servers
-    are listed (default: all); offline servers in red, `+N more`
-    overflow. Tapping it opens the
+    `N/M UP` + `updated HH:mm` hero over a dot + name server grid — one
+    column (one row per server, the default) or two columns (dot + name
+    pairs) per the **Widget** settings, which also choose which servers
+    are listed (default: all). The grid lists ALL of its servers — there
+    is no `+N more` truncation; offline servers in red. Tapping it opens
+    the
     app. A background job (WorkManager + an inexact alarm, since the
     system may defer WorkManager periodic work) refreshes the widget
     roughly every 15 minutes, and the widget also refreshes whenever
@@ -317,8 +318,8 @@ the Samsung S26 Ultra's One UI launcher — drag/resize it vertically
 there): a colored
 `N/M UP` hero with the data-freshness
 time under it ("updated 14:32"), then a grid of servers
-(green/red dot + name; offline servers shown in red, `+N more` for what
-doesn't fit). Server names are shown in full — no ellipsis truncation:
+(green/red dot + name; offline servers shown in red — the grid lists ALL
+of its servers, there is no `+N more` truncation). Server names are shown in full — no ellipsis truncation:
 each cell's font scales from 10sp toward 6sp so the name fits the cell
 (pinned to the tightest ≈89dp 1×1 width), and a name that still overruns
 wraps to as many lines as it needs, growing its row (the line count is
@@ -345,10 +346,13 @@ options (API 31+); a report below the 40dp declared height floor is
 implausible — a launcher can't allocate a widget below its declared
 minimum — so it, like a missing report, falls back to the 89dp default:
 hosts that don't report an allocation, like the Pixel and A52, keep the
-unchanged full layout). The grid keeps at least one server row at every
-legal allocation; `+N more` carries only the servers beyond what fits. **What it shows is configurable in
-Settings → Widget**: the grid layout (two columns = dot + name pairs, the
-default, or one column = one row per server) and which servers to show
+unchanged full layout). The grid rows are never dropped: the full list
+renders at every legal allocation, and a host allocation physically
+too short for it is clipped at the bottom by the launcher (the 40dp
+declared height floor always keeps the hero and at least one server row
+visible — the 4dp top padding + 18dp hero + one 12dp row = 34dp). **What it shows is configurable in
+Settings → Widget**: the grid layout (one column = one row per server,
+the default, or two columns = dot + name pairs) and which servers to show
 (multi-select over the server list, default all; removed servers are
 dropped from the selection silently). A change re-renders the widget
 immediately. **Tapping it opens the

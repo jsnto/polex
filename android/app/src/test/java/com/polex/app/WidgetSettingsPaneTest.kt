@@ -3,6 +3,7 @@ package com.polex.app
 import android.content.Context
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -32,7 +33,7 @@ import org.robolectric.annotation.Config
  *  - the pane is reachable from the settings menu and lists the LIVE
  *    server inventory (GET /api/servers) as a multi-select, all checked
  *    by default (the "show all" default);
- *  - the layout-mode switch (two-column grid, default ON) persists to
+ *  - the layout-mode switch (two-column grid, default OFF) persists to
  *    [Prefs.widgetColumns] — 2 on, 1 off — and the checkbox/All/None
  *    edits persist to [Prefs.widgetSelectedServerIds]: an explicit set
  *    once the user touches a checkbox, an empty set for "None" (a real
@@ -180,28 +181,30 @@ class WidgetSettingsPaneTest {
     @Test
     fun paneOffersLayoutModeAndTheLiveServerMultiSelect() {
         openWidgetPane()
-        // Defaults: two columns (switch on), all servers selected. The
+        // Defaults: one column (switch OFF), all servers selected. The
         // M3 checkbox exposes its state as ToggleableState (On/Off), so the
-        // checked assertion is assertIsOn (assertIsSelected matches the
+        // unchecked assertion is assertIsOff (assertIsSelected matches the
         // Selected property the M3 checkbox does not set).
         compose.onNodeWithContentDescription("Two-column grid").assertIsDisplayed()
-        compose.onNodeWithContentDescription("Two-column grid").assertIsOn()
+        compose.onNodeWithContentDescription("Two-column grid").assertIsOff()
         compose.onNodeWithContentDescription("Show srv-a in widget").assertIsOn()
         compose.onNodeWithContentDescription("Show srv-b in widget").assertIsOn()
         assertEquals("default: unset selection (show all)", null, Prefs.widgetSelectedServerIds(ctx()))
-        assertEquals(WIDGET_COLUMNS_2, Prefs.widgetColumns(ctx()))
+        assertEquals(WIDGET_COLUMNS_1, Prefs.widgetColumns(ctx()))
     }
 
     @Test
     fun layoutModeSwitchPersistsOneAndTwoColumns() {
         openWidgetPane()
-        compose.onNodeWithContentDescription("Two-column grid").performClick()
-        waitFor("one column persisted") {
-            assertEquals(WIDGET_COLUMNS_1, Prefs.widgetColumns(ctx()))
-        }
+        // The default is one column (switch off); toggling on persists the
+        // explicit two-column choice, toggling back persists one column.
         compose.onNodeWithContentDescription("Two-column grid").performClick()
         waitFor("two columns persisted") {
             assertEquals(WIDGET_COLUMNS_2, Prefs.widgetColumns(ctx()))
+        }
+        compose.onNodeWithContentDescription("Two-column grid").performClick()
+        waitFor("one column persisted") {
+            assertEquals(WIDGET_COLUMNS_1, Prefs.widgetColumns(ctx()))
         }
     }
 
@@ -300,10 +303,10 @@ class WidgetSettingsPaneTest {
     }
 
     @Test
-    fun defaultsAreTwoColumnsAndShowAllWhenUnset() {
+    fun defaultsAreOneColumnAndShowAllWhenUnset() {
         // A fresh install (no stored widget settings) reads as the
-        // defaults the widget applies: 2 columns, all servers.
-        assertEquals(WIDGET_COLUMNS_2, Prefs.widgetColumns(ctx()))
+        // defaults the widget applies: 1 column, all servers.
+        assertEquals(WIDGET_COLUMNS_1, Prefs.widgetColumns(ctx()))
         assertNull(Prefs.widgetSelectedServerIds(ctx()))
     }
 }

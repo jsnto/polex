@@ -15,10 +15,24 @@ import kotlin.math.ceil
  *
  * Display settings (Settings → Widget, stored in [Prefs]; the settings
  * pane edits them and refreshes the widget on change):
- *  - grid columns: 2 (the default) = dot + name pairs per row,
- *    1 = one row per server;
+ *  - grid columns: 1 (the default) = one row per server,
+ *    2 = dot + name pairs per row;
  *  - server selection: `null` = all servers (the default), otherwise only
  *    the selected ids — stale ids are dropped silently, never rendered.
+ *
+ * Full list, no truncation: the grid renders EVERY server (no cell
+ * budget, no "+N more" line). The render's Glance layouts keep the rows
+ * inside the documented 10-child cap ([WIDGET_MAX_LAYOUT_CHILDREN] —
+ * children beyond it are silently truncated from the widget output,
+ * which would hide servers): rows that fit the root layout render
+ * directly there ([widgetGridFitsRootLayout]); beyond that a nested grid
+ * column carries them, split into 10-row group columns when the row
+ * count itself exceeds the cap ([widgetGridRowGroups]) — so every
+ * server renders at every offered size, and a host allocation too short
+ * for the full list has its BOTTOM CLIPPED by the launcher (the hero and
+ * the earliest servers stay visible: 4dp top padding + 18dp hero + one
+ * 12dp row = 34dp ≤ the 40dp declared height floor), never a server
+ * hidden behind an affordance.
  *
  * Full-name render (no ellipsis): the cell shows the name in FULL — the
  * font scales from the 10 sp base to the 6 sp floor against the cell's
@@ -33,39 +47,29 @@ import kotlin.math.ceil
  * by [ServerWidget]) with the [WIDGET_HOST_BUDGET_DEFAULT_DP] fallback for
  * hosts that report none and for implausible reads below the 40 dp
  * declared height floor ([WIDGET_CELL_FLOOR_DP]). [widgetVerticalLayout]
- * fits the render into the budget: keep the full layout, drop the
- * secondary freshness line, then drop grid rows into the "+N more" count
- * — never past the row floor (at every legal allocation at least one
- * server row renders).
+ * fits the render into the budget: keep the full layout, otherwise drop
+ * the secondary freshness line (the hero verdict and the server grid
+ * carry the state) — the grid rows are NEVER dropped (the full list
+ * renders, see above); when the compact layout still exceeds the budget
+ * the launcher clips the bottom of the render.
  */
 
 // ---------------------------------------------------------------------------
 // Grid columns + server selection
 // ---------------------------------------------------------------------------
 
-/** Server grid: one column (one row per server). */
+/** Server grid: one column (one row per server) — the default. */
 const val WIDGET_COLUMNS_1 = 1
 
-/** Server grid: two columns (dot + name pairs per row) — the default. */
+/** Server grid: two columns (dot + name pairs per row). */
 const val WIDGET_COLUMNS_2 = 2
 
-/** Default grid layout: the original two-column look. */
-const val WIDGET_COLUMNS_DEFAULT = WIDGET_COLUMNS_2
+/** Default grid layout: one row per server. */
+const val WIDGET_COLUMNS_DEFAULT = WIDGET_COLUMNS_1
 
-/** Clamps any persisted raw value into the supported modes (2 when out of range). */
+/** Clamps any persisted raw value into the supported modes (the default when out of range). */
 fun normalizeWidgetColumns(raw: Int): Int =
-    if (raw == WIDGET_COLUMNS_1) WIDGET_COLUMNS_1 else WIDGET_COLUMNS_2
-
-/**
- * Max servers rendered in the grid per column mode — 6 cells (3 rows) in
- * 2 columns, 3 servers (3 rows) in 1 column — budgeted so the worst case
- * (18 dp hero + 10 dp freshness + 3×12 dp rows + 10 dp "+N more" +
- * 8 dp padding = 82 dp — [widgetLayoutHeightDp]) fits the default host
- * budget ([WIDGET_HOST_BUDGET_DEFAULT_DP]) in BOTH modes. Servers past the
- * budget collapse into the "+N more" line; the app shows the full list.
- */
-fun widgetMaxCells(columns: Int): Int =
-    if (normalizeWidgetColumns(columns) == WIDGET_COLUMNS_1) 3 else 6
+    if (raw == WIDGET_COLUMNS_1 || raw == WIDGET_COLUMNS_2) raw else WIDGET_COLUMNS_DEFAULT
 
 /**
  * Which servers the widget renders, given the live (status-cache) list and
@@ -80,18 +84,44 @@ fun resolveWidgetServers(live: List<SrvStatus>, selected: Set<Int>?): List<SrvSt
     if (selected == null) live else live.filter { selected.contains(it.id) }
 
 /**
- * Grid rows for the render: 1 column = one row per server, 2 columns =
- * dot + name pairs (rows of two). The [widgetMaxCells] budget applies
- * first, so both modes stay inside the 1×1 vertical budget.
+ * Grid rows for the render — the FULL list (no cell budget, no
+ * truncation): 1 column = one row per server, 2 columns = dot + name
+ * pairs (rows of two). Every server renders; a host allocation too short
+ * for the full list is clipped at the bottom by the launcher (see the
+ * class KDoc) — never a "+N more" line.
  */
-fun widgetGridRows(items: List<SrvStatus>, columns: Int): List<List<SrvStatus>> {
-    val shown = items.take(widgetMaxCells(normalizeWidgetColumns(columns)))
-    return if (normalizeWidgetColumns(columns) == WIDGET_COLUMNS_1) shown.chunked(1) else shown.chunked(2)
-}
+fun widgetGridRows(items: List<SrvStatus>, columns: Int): List<List<SrvStatus>> =
+    if (normalizeWidgetColumns(columns) == WIDGET_COLUMNS_1) items.chunked(1) else items.chunked(2)
 
-/** Count of servers past the budget (the "+N more" line; 0 when all fit). */
-fun widgetOverflow(items: List<SrvStatus>, columns: Int): Int =
-    (items.size - widgetMaxCells(normalizeWidgetColumns(columns))).coerceAtLeast(0)
+/**
+ * The maximum number of child elements a Glance layout (a widget-mode
+ * `Column`/`Row`) supports: the documented app-widget limit — any
+ * children beyond it are TRUNCATED from the output (silently dropped,
+ * which would hide servers). The full-list render therefore keeps every
+ * layout inside this cap: [widgetGridFitsRootLayout] decides whether the
+ * rows fit the root layout directly, and [widgetGridRowGroups] splits
+ * the overflowing rows into nested 10-row group columns.
+ */
+const val WIDGET_MAX_LAYOUT_CHILDREN = 10
+
+/**
+ * Whether [rows] grid rows render directly in the widget's ROOT layout:
+ * hero (1) + the optional secondary freshness line (1) + the rows must
+ * be ≤ [WIDGET_MAX_LAYOUT_CHILDREN].
+ */
+fun widgetGridFitsRootLayout(rows: Int, freshness: Boolean): Boolean =
+    1 + (if (freshness) 1 else 0) + rows <= WIDGET_MAX_LAYOUT_CHILDREN
+
+/**
+ * The [rows] split into groups of at most [WIDGET_MAX_LAYOUT_CHILDREN] —
+ * the nested group columns of the wrapped grid (when the rows exceed the
+ * root layout's cap): the grid wrapper column carries ≤10 group columns
+ * and each group column ≤10 rows, so every row still renders for any
+ * server count (up to 100 grid rows — 100 servers in 1 column, 200 in 2
+ * columns — far beyond any home-lab inventory).
+ */
+fun widgetGridRowGroups(rows: List<List<SrvStatus>>): List<List<List<SrvStatus>>> =
+    rows.chunked(WIDGET_MAX_LAYOUT_CHILDREN)
 
 // ---------------------------------------------------------------------------
 // Full-name render (no ellipsis) — the grid cell shows the server name in
@@ -236,8 +266,8 @@ fun widgetCellRowHeightDp(lines: Int, fontSp: Int, fontScale: Float): Int =
     else ceil(1.5 * lines * fontSp * fontScale.toDouble()).toInt()
 
 /**
- * The pinned per-row heights (dp) of the (already budgeted, see
- * [widgetGridRows]) grid [rows] — per row, the tallest cell (a
+ * The pinned per-row heights (dp) of the full grid [rows] (see
+ * [widgetGridRows]) — per row, the tallest cell (a
  * two-column row is two cells with possibly different fonts/wrap),
  * priced at the rendered size ([fontScale], see
  * [widgetCellRowHeightDp]): the input to the short-cell budget
@@ -283,9 +313,6 @@ const val WIDGET_FRESHNESS_HEIGHT_DP = 10
 /** One server-grid row allocated height, dp, at the default font scale — [widgetCellRowHeightDp] scales the pin by the system font scale for single-line rows. */
 const val WIDGET_GRID_ROW_HEIGHT_DP = 12
 
-/** "+N more" overflow line allocated height, dp (same type size as the freshness line). */
-const val WIDGET_OVERFLOW_HEIGHT_DP = 10
-
 /** Widget root vertical padding, dp (4dp top + 4dp bottom). */
 const val WIDGET_VERTICAL_PADDING_DP = 8
 
@@ -299,39 +326,38 @@ const val WIDGET_VERTICAL_PADDING_DP = 8
 const val WIDGET_CELL_FLOOR_DP = 40
 
 /**
- * Allocated height (dp) of a render with the given per-row grid heights,
- * the optional secondary [freshness] line, and the optional [overflow]
- * line — the pinned arithmetic the budgets below are checked against:
+ * Allocated height (dp) of a render with the given per-row grid heights
+ * and the optional secondary [freshness] line — the pinned arithmetic the
+ * budgets below are checked against:
  *
- *   18 (hero) + [10 (freshness)] + Σ rowHeights + [10 (overflow)] + 8 (padding)
+ *   18 (hero) + [10 (freshness)] + Σ rowHeights + 8 (padding)
  *
  * A single-line name row is the pinned 12dp ([WIDGET_GRID_ROW_HEIGHT_DP]);
  * a wrapped name row is its line-box price ([widgetCellRowHeightDp]) —
  * both priced at the rendered size (the system font scale included), so
- * the figures below are the default-scale (1.0) pins: the uniform worst
- * case (3 rows, freshness, overflow) is 82 dp, against the 89 dp default
- * budget; a wrapped row prices more (the six-server live-inventory worst
- * case is 84 dp: 3 rows, two wrapped at 18dp, freshness, no overflow).
- * The row floor (see [widgetVerticalLayout]): at the 40 dp declared cell
- * floor the non-optional parts — 18 + one row + 8 — always fit, so one
- * server row renders at every legal allocation; the guaranteed "+N more"
- * line a row drop makes render prices the 48 dp uniform row-floor shape.
+ * the figures are the default-scale (1.0) pins: e.g. the six-server
+ * live-inventory worst case (3 rows, two wrapped at 18dp, freshness) is
+ * 84 dp, against the 89 dp default budget ([WIDGET_HOST_BUDGET_DEFAULT_DP]).
+ * At the 40 dp declared cell floor ([WIDGET_CELL_FLOOR_DP]) the
+ * non-optional parts — 18 + one row + 8 — always fit, so the hero and
+ * at least one server row are visible at every legal allocation even
+ * when the full list exceeds the allocation (the launcher clips the
+ * bottom; see [widgetVerticalLayout]).
  */
-fun widgetLayoutHeightDp(rowHeights: List<Int>, freshness: Boolean, overflow: Boolean): Int =
+fun widgetLayoutHeightDp(rowHeights: List<Int>, freshness: Boolean): Int =
     WIDGET_HERO_HEIGHT_DP +
         (if (freshness) WIDGET_FRESHNESS_HEIGHT_DP else 0) +
         rowHeights.sum() +
-        (if (overflow) WIDGET_OVERFLOW_HEIGHT_DP else 0) +
         WIDGET_VERTICAL_PADDING_DP
 
 /**
  * Vertical budget (dp) for every host that does NOT report its
  * allocation (pre-API 31 hosts, or a host that never pushes
  * `OPTION_APPWIDGET_SIZES`). 89 dp is the tightest historically measured
- * 1×1 cell (A52; the Pixel 7 Pro's AOSP launcher measures ≈116 dp), so
- * the full-layout worst case (82 dp) always fits and the full layout is
- * always rendered — exactly the pre-short-cell behavior on every such
- * host, never a clip.
+ * 1×1 cell (A52; the Pixel 7 Pro's AOSP launcher measures ≈116 dp); at
+ * the default font scale every common inventory fits the full layout in
+ * it (the six-server live-inventory worst case is 84 dp), so such hosts
+ * keep the unchanged full-layout render — never a clip.
  */
 const val WIDGET_HOST_BUDGET_DEFAULT_DP = 89
 
@@ -346,8 +372,8 @@ const val WIDGET_HOST_BUDGET_DEFAULT_DP = 89
  * cannot allocate a widget below its declared minimum, so a sub-floor
  * read is rejected rather than trusted. (A host that reports the 40 dp
  * declared minimum itself is AT the floor, not below it: the 40 dp read
- * is legal and the fit rules' row floor — [widgetVerticalLayout] — keeps
- * at least one server row rendering at it.)
+ * is legal, and the fit rules keep the hero and the earliest server rows
+ * visible at it — [widgetVerticalLayout].)
  */
 fun widgetBudgetDp(allocatedHeightDp: Int?): Int =
     allocatedHeightDp?.takeIf { it >= WIDGET_CELL_FLOOR_DP } ?: WIDGET_HOST_BUDGET_DEFAULT_DP
@@ -356,66 +382,41 @@ fun widgetBudgetDp(allocatedHeightDp: Int?): Int =
  * The vertical layout decided per render against the host's vertical
  * budget ([widgetBudgetDp]). The render is span-agnostic (the widget
  * cannot read its own span from the stable options API), so the whole
- * render — hero + [showFreshness] line + grid rows + overflow line —
- * must fit that tightest candidate. Rules:
+ * render — hero + [showFreshness] line + the full grid — must fit that
+ * tightest candidate. Rules:
  *
  *  1. the FULL layout (the secondary freshness line kept) when it fits
  *     the budget — the historical render, unchanged on default-budget
  *     hosts;
  *  2. otherwise the COMPACT layout — the secondary freshness line is
  *     dropped; it is the secondary line (the hero verdict and the server
- *     grid carry the state), so dropping it loses the least; and
- *  3. if that still does not fit, grid rows drop from the bottom until
- *     the remainder fits — the dropped servers join the "+N more" count,
- *     so no server is silently lost (the app shows the full list). The
- *     row drop NEVER passes the ROW FLOOR: at every legal budget (≥
- *     [WIDGET_CELL_FLOOR_DP] — [widgetBudgetDp] guards the read, so a
- *     live render always lands here) at least one server row renders,
- *     and the "+N more" line may carry the remainder beyond what fits,
- *     never the entire list. The row-floor render prices the
- *     non-optional parts — 18 + 12 + 8 = 38 dp (hero + one uniform row
- *     + padding), which always fits the 40 dp floor — plus the
- *     guaranteed "+N more" line a row drop makes render (48 dp), so a
- *     40..47 dp allocation is exceeded by at most 8 dp (the line's
- *     height); a wrapped first row prices its line boxes instead of the
- *     12dp, so the row-floor render there is taller by the wrap price
- *     (only the bottom-anchored overflow line clips at that allocation,
- *     as with the uniform pin).
+ *     grid carry the state), so dropping it loses the least.
  *
- * The hero-only render (0 rows) remains only as the unreachable last
- * resort BELOW the declared floor, where the pre-guard arithmetic is
- * kept as-is (≤ 36 dp).
+ * The grid rows are NEVER dropped — the full list always renders (see
+ * the class KDoc): [gridRows] is always the full row count, and when the
+ * compact layout still exceeds the budget (a host allocation too short
+ * for the full list) the launcher CLIPS the bottom of the render: the
+ * non-optional parts — 4dp top padding + 18 + one 12dp row = 34 dp —
+ * always fit the 40 dp declared floor, so the hero and at least one
+ * server row stay visible at every legal allocation. [allocatedHeightDp]
+ * is the pinned height of the chosen shape, which may exceed [budgetDp]
+ * in that case (the excess is what the launcher clips).
  *
- * [rowHeights] is the pinned per-row heights after the per-mode
- * [widgetMaxCells] budget (at most 3 rows — [widgetRowHeightsDp]);
- * [overflow] is whether the "+N more" line is present at all (more
- * servers than the budget shows). The returned layout is ≤ [budgetDp]
- * whenever the budget holds at least the row-floor render (48 dp for
- * uniform rows); at a 40..47 dp allocation the row floor renders the
- * row-floor shape (≤8 dp past the allocation for uniform rows).
+ * [rowHeights] is the pinned per-row heights of the full grid
+ * ([widgetRowHeightsDp]).
  */
 data class WidgetVerticalLayout(
-    /** Server-grid rows to render (≤ the desired row count). */
+    /** The server-grid rows to render — always the FULL row count (no truncation). */
     val gridRows: Int,
     /** Whether the secondary data-freshness line is rendered. */
     val showFreshness: Boolean,
-    /** The allocated total height of the render, dp (see [widgetLayoutHeightDp]). */
+    /** The allocated total height of the render, dp (see [widgetLayoutHeightDp]); may exceed the budget when the compact layout doesn't fit (the launcher clips the bottom). */
     val allocatedHeightDp: Int,
 )
 
 /** The decision for [widgetVerticalLayout] — see its KDoc for the rules. */
-fun widgetVerticalLayout(rowHeights: List<Int>, overflow: Boolean, budgetDp: Int): WidgetVerticalLayout {
-    val full = widgetLayoutHeightDp(rowHeights, freshness = true, overflow = overflow)
+fun widgetVerticalLayout(rowHeights: List<Int>, budgetDp: Int): WidgetVerticalLayout {
+    val full = widgetLayoutHeightDp(rowHeights, freshness = true)
     if (full <= budgetDp) return WidgetVerticalLayout(rowHeights.size, true, full)
-    val compact = widgetLayoutHeightDp(rowHeights, freshness = false, overflow = overflow)
-    if (compact <= budgetDp) return WidgetVerticalLayout(rowHeights.size, false, compact)
-    // Row floor: at every legal budget (≥ the 40 dp declared cell floor,
-    // [widgetBudgetDp] rejects sub-floor reads) at least one server row
-    // renders — the "+N more" line carries the remainder, never the
-    // entire list. Below the floor (unreachable on a live render) the
-    // hero-only render remains the last resort, as before.
-    val floorRows = if (rowHeights.isNotEmpty() && budgetDp >= WIDGET_CELL_FLOOR_DP) 1 else 0
-    var rows = rowHeights.size
-    while (rows > floorRows && widgetLayoutHeightDp(rowHeights.take(rows), freshness = false, overflow = true) > budgetDp) rows--
-    return WidgetVerticalLayout(rows, false, widgetLayoutHeightDp(rowHeights.take(rows), freshness = false, overflow = true))
+    return WidgetVerticalLayout(rowHeights.size, false, widgetLayoutHeightDp(rowHeights, freshness = false))
 }
