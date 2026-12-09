@@ -336,8 +336,9 @@ const val WIDGET_CELL_FLOOR_DP = 40
  * a wrapped name row is its line-box price ([widgetCellRowHeightDp]) —
  * both priced at the rendered size (the system font scale included), so
  * the figures are the default-scale (1.0) pins: e.g. the six-server
- * live-inventory worst case (3 rows, two wrapped at 18dp, freshness) is
- * 84 dp, against the 89 dp default budget ([WIDGET_HOST_BUDGET_DEFAULT_DP]).
+ * live-inventory in the two-column shape (3 rows, two wrapped at 18dp,
+ * freshness) is 84 dp, against the 89 dp default budget
+ * ([WIDGET_HOST_BUDGET_DEFAULT_DP]).
  * At the 40 dp declared cell floor ([WIDGET_CELL_FLOOR_DP]) the
  * non-optional parts — 18 + one row + 8 — always fit, so the hero and
  * at least one server row are visible at every legal allocation even
@@ -354,10 +355,20 @@ fun widgetLayoutHeightDp(rowHeights: List<Int>, freshness: Boolean): Int =
  * Vertical budget (dp) for every host that does NOT report its
  * allocation (pre-API 31 hosts, or a host that never pushes
  * `OPTION_APPWIDGET_SIZES`). 89 dp is the tightest historically measured
- * 1×1 cell (A52; the Pixel 7 Pro's AOSP launcher measures ≈116 dp); at
- * the default font scale every common inventory fits the full layout in
- * it (the six-server live-inventory worst case is 84 dp), so such hosts
- * keep the unchanged full-layout render — never a clip.
+ * 1×1 cell (A52; the Pixel 7 Pro's AOSP launcher measures ≈116 dp). What
+ * fits in it is shape-dependent (the pinned default-scale arithmetic of
+ * [widgetLayoutHeightDp]):
+ *  - two columns (3 rows for the six-server live inventory, worst case
+ *    84 dp): the full layout fits — such hosts keep the unchanged
+ *    full-layout render, never a clip;
+ *  - one column (the default; 6 rows for the six-server live inventory,
+ *    108 dp full / 98 dp compact at uniform row heights): inventories
+ *    past 4 rows render compact (the freshness line dropped), and from
+ *    six rows the compact shape exceeds the budget — six rows clip their
+ *    9 dp bottom excess: the launcher clips the bottom on the ≈89 dp
+ *    physical cell (the hero and the earliest rows stay visible; the
+ *    ≈116 dp Pixel-class cell holds the 98 dp render whole). A
+ *    reporting host's ≥108 dp allocation keeps the full layout.
  */
 const val WIDGET_HOST_BUDGET_DEFAULT_DP = 89
 
@@ -386,8 +397,10 @@ fun widgetBudgetDp(allocatedHeightDp: Int?): Int =
  * tightest candidate. Rules:
  *
  *  1. the FULL layout (the secondary freshness line kept) when it fits
- *     the budget — the historical render, unchanged on default-budget
- *     hosts;
+ *     the budget — at the 89 dp default budget that holds the two-column
+ *     six-server worst case (84 dp) and one-column inventories up to
+ *     4 rows; past 4 rows one-column inventories render compact there,
+ *     clipping the bottom from six rows (98 dp);
  *  2. otherwise the COMPACT layout — the secondary freshness line is
  *     dropped; it is the secondary line (the hero verdict and the server
  *     grid carry the state), so dropping it loses the least.

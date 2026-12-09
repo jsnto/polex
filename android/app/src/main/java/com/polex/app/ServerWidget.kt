@@ -294,9 +294,13 @@ class ServerWidget : GlanceAppWidget() {
      * allocations of a responsive host, and the render must fit the
      * smallest of them). Hosts that don't report an allocation (pre-API
      * 31, a host that never pushes sizes, or an error reading the
-     * options) get the 89 dp default budget, which fits the common
-     * inventory's full layout and keeps the historical render — as do
-     * sub-floor reads:
+     * options) get the 89 dp default budget, which holds the two-column
+     * shape's full layout (the six-server live-inventory worst case,
+     * 84 dp — 3 rows) but not the default one-column shape's (six
+     * servers = 6 rows: 108 dp full / 98 dp compact): one-column
+     * inventories past 4 rows render compact there, and from six rows
+     * the launcher clips the bottom excess (9 dp at six uniform rows)
+     * — as do sub-floor reads:
      * [widgetBudgetDp] rejects any allocation below the widget's declared
      * 40 dp height floor as implausible. See WidgetContent.kt for the
      * budgets and the pinned arithmetic.

@@ -44,8 +44,9 @@ import org.junit.Test
  *    down while the measured count exceeds the two-line wrapped row) —
  *    and the rows price their line boxes at the rendered size (font ×
  *    font scale) into the budget arithmetic (the six-server
- *    live-inventory worst case is 84 dp at the default scale and the 89 dp
- *    default budget);
+ *    live-inventory worst case in the two-column shape is 84 dp at the
+ *    default scale and the 89 dp default budget — in the one-column
+ *    shape it is six rows: 108 dp full / 98 dp compact);
  *  - server selection: `null` = all servers (the default), an explicit set
  *    = only those, in live-list order;
  *  - stale-selection handling: ids of removed servers are dropped silently
@@ -335,7 +336,10 @@ class WidgetContentTest {
         assertEquals(116, widgetBudgetDp(116))
         // No allocation (the host didn't report one — pre-API 31, or a
         // host that never pushes OPTION_APPWIDGET_SIZES) → the 89dp
-        // default, which fits the common inventory's full layout.
+        // default, which holds the two-column shape's full layout (the
+        // six-server worst case, 84dp — 3 rows); the default 1-column
+        // shape is 108dp full / 98dp compact at six rows, so it renders
+        // compact there and clips the 9dp bottom excess.
         assertEquals(WIDGET_HOST_BUDGET_DEFAULT_DP, widgetBudgetDp(null))
     }
 
