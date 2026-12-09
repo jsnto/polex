@@ -76,8 +76,8 @@ screen widget.
     from the [release page](https://github.com/jsnto/polex/releases)).
 - **Home screen widget** (Glance) — at-a-glance 1×1 or 2×1 (2 wide,
   1 tall) tile: a colored
-  `N/M UP` + `updated HH:mm` hero over a dot + name server grid — two
-  columns (pairs, the default) or one column (one row per server) per the
+  `N/M UP` + `updated HH:mm` hero over a dot + name server grid — one
+  column (one row per server, the default) or two columns (pairs) per the
   settings screen's **Widget** section, which also selects which servers
   the widget shows (default: all). Refreshed in the background roughly every
   15 minutes (self-rescheduling inexact alarm via `WidgetAlarm` +
@@ -183,12 +183,12 @@ row floor, are in the `../README.md` Widget section). It is a
 colored `N/M UP` hero with the
 data-freshness
 time under it ("updated 14:32"), then a grid of servers
-(green/red dot + name; offline servers shown in red, `+N more` for what
-doesn't fit). **Tapping it opens the app**.
+(green/red dot + name; offline servers shown in red — the grid lists all
+servers, no truncation). **Tapping it opens the app**.
 
 **Settings → Widget** configures what the widget shows: the grid layout
-(2 columns = dot + name pairs, the default, or 1 column = one row per
-server) and which servers to show (a multi-select over the server list,
+(1 column = one row per server, the default, or 2 columns = dot + name
+pairs) and which servers to show (a multi-select over the server list,
 default all; a removed server is dropped from the selection silently). A
 change re-renders the widget immediately. Both settings apply to every
 offered render alike.
